@@ -7,6 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.107
+
+- Initialize legacy chat metadata from the loaded chat without a separate chat save or read. Normal chat saves persist the independent copy.
+- Skip duplicate-settings discovery when the loaded extension inventory already identifies the upstream extension.
+
 ## 9.5.0-ambasa.106
 
 - Remove only legacy extension settings whose live and saved copies match exactly; leave differing or unverified values intact. Keep the legacy key whenever the upstream extension is installed or its absence cannot be verified.

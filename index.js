@@ -28,7 +28,7 @@ import {
 } from "../../../../script.js";
 import { Popup, POPUP_TYPE, POPUP_RESULT } from "../../../popup.js";
 import {
-  extension_settings, extensionNames, getContext as migrationContext,
+  extension_settings, extensionNames,
 } from "../../../extensions.js";
 // Settings-only cleanup. A single coordinator coalesces checks and saves across
 // extensions; no request or listener is needed once the legacy key is gone.
@@ -44,6 +44,46 @@ function registerDuplicateSettingsCleanup(host, legacyKey, currentKey, upstream 
         return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && same(a[key], b[key]));
     };
     if (!store || !Object.hasOwn(store, legacyKey) || !record(store[legacyKey])) return;
+    const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    const repoId = homepage => {
+        try {
+            const url = new URL(homepage);
+            if (url.hostname.toLowerCase() !== 'github.com') return '';
+            return url.pathname.split('/').filter(Boolean).slice(0, 2).join('/').replace(/\.git$/i, '').toLowerCase();
+        } catch { return ''; }
+    };
+    const upstreamAbsent = (entries, spec, requireOwn = true) => {
+        if (!entries) return false;
+        const aliases = spec.aliases.map(normalize);
+        const matches = value => aliases.some(alias => {
+            const text = normalize(value);
+            return text === alias || (alias.length >= 6 && text.includes(alias));
+        });
+        let own = 0;
+        for (const { name, manifest } of entries) {
+            const repo = repoId(manifest.homePage);
+            const folder = name.split('/').pop();
+            if (repo === spec.ownRepo) {
+                // An installation using an old upstream folder name is not
+                // sufficient evidence of separation from the original.
+                if (matches(folder) && normalize(folder) !== normalize(spec.ownRepo.split('/').pop())) return false;
+                own++;
+                continue;
+            }
+            if (matches(folder) || matches(manifest.display_name) || matches(repo.split('/').pop()) ||
+                (spec.upstreamAuthor && normalize(manifest.author).includes(normalize(spec.upstreamAuthor)))) return false;
+        }
+        return !requireOwn || own === 1;
+    };
+
+    // A positive match in the host's loaded inventory is enough to preserve
+    // shared settings. Cached absence is never enough to delete them.
+    if (upstream && Array.isArray(host.extensionNames) && typeof host.getExtensionManifest === 'function') {
+        try {
+            const cached = host.extensionNames.map(name => ({ name, manifest: host.getExtensionManifest(name) || {} }));
+            if (!upstreamAbsent(cached, upstream, false)) return;
+        } catch { /* use the verified inventory below */ }
+    }
     const existing = Object.hasOwn(store, currentKey);
     if (existing && (!record(store[currentKey]) || !same(store[legacyKey], store[currentKey]))) return;
 
@@ -80,37 +120,6 @@ function registerDuplicateSettingsCleanup(host, legacyKey, currentKey, upstream 
             !host.extensionNames.every(name => names.has(name))) return null;
         const entries = found.map(entry => ({ name: entry.name, manifest: host.getExtensionManifest(entry.name) }));
         return entries.every(entry => record(entry.manifest) && typeof entry.manifest.display_name === 'string' && entry.manifest.display_name.trim()) ? entries : null;
-    };
-    const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-    const repoId = homepage => {
-        try {
-            const url = new URL(homepage);
-            if (url.hostname.toLowerCase() !== 'github.com') return '';
-            return url.pathname.split('/').filter(Boolean).slice(0, 2).join('/').replace(/\.git$/i, '').toLowerCase();
-        } catch { return ''; }
-    };
-    const upstreamAbsent = (entries, spec) => {
-        if (!entries) return false;
-        const aliases = spec.aliases.map(normalize);
-        const matches = value => aliases.some(alias => {
-            const text = normalize(value);
-            return text === alias || (alias.length >= 6 && text.includes(alias));
-        });
-        let own = 0;
-        for (const { name, manifest } of entries) {
-            const repo = repoId(manifest.homePage);
-            const folder = name.split('/').pop();
-            if (repo === spec.ownRepo) {
-                // An installation using an old upstream folder name is not
-                // sufficient evidence of separation from the original.
-                if (matches(folder) && normalize(folder) !== normalize(spec.ownRepo.split('/').pop())) return false;
-                own++;
-                continue;
-            }
-            if (matches(folder) || matches(manifest.display_name) || matches(repo.split('/').pop()) ||
-                (spec.upstreamAuthor && normalize(manifest.author).includes(normalize(spec.upstreamAuthor)))) return false;
-        }
-        return own === 1;
     };
 
     const run = async () => {
@@ -1843,15 +1852,7 @@ async function refreshSlothDeletionControls(){
 async function handleChatChanged(chatId) {
   narratorCastDrawerDragState?.cancel();
   memoryBoundaryButtonDragState?.cancel();
-  const originalKey = getStmbChatKey();
-  try {
-    await importChatMetadata(migrationContext(),getCurrentStmbChatRef(),saveMetadata,getRequestHeaders);
-  } catch (error) {
-    slothDebug.error('settings.failed',error);
-    toastr.error(error.message);
-    return;
-  }
-  if (getStmbChatKey() !== originalKey) return;
+  importChatMetadata(chat_metadata, Boolean(chat.length && getCurrentChatId()));
   const originChatKey = getStmbChatKey();
   const inlineSidePrompt=activeSlothCollectionButton;
   if (inlineSidePrompt?.action==='followup' && inlineSidePrompt.chatKey!==originChatKey) {
@@ -18183,7 +18184,7 @@ async function init() {
       await importPromptFiles(getRequestHeaders);
       await importLegacySettings(extension_settings,saveSettings,getRequestHeaders);
     }
-    await importChatMetadata(migrationContext(),getCurrentStmbChatRef(),saveMetadata,getRequestHeaders);
+    importChatMetadata(chat_metadata, Boolean(chat.length && getCurrentChatId()));
   } catch (error) {
     slothDebug.error('settings.failed',error);
     toastr.error(error.message);

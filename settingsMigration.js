@@ -49,20 +49,13 @@ export async function importPromptFiles(headers) {
     return navigator.locks?.request ? navigator.locks.request('sloth_mb:import',migrate) : migrate();
 }
 
-export async function importChatMetadata(context,ref,save,headers) {
-    const meta=context?.chatMetadata;
-    if (!ref || !meta?.STMemoryBooks || Object.hasOwn(meta,'sloth_mb') || !context.chat?.length) return;
-    const copy = structuredClone(meta.STMemoryBooks);
-    meta.sloth_mb=copy;
-    await save();
-    const group=ref.type==='group';
-    const target=group ? {id:ref.chatId||ref.fileName,with_metadata:true}
-        : {ch_name:ref.characterName||'',file_name:ref.fileName,avatar_url:ref.avatarUrl};
-    const response=await fetch(group?'/api/chats/group/get':'/api/chats/get',{
-        method:'POST',headers:headers(),cache:'no-store',body:JSON.stringify(target),
-    });
-    if (!response.ok) throw Error('Cannot read saved chat metadata.');
-    const stored=await response.json();
-    if (JSON.stringify(stored?.[0]?.chat_metadata?.sloth_mb)!==JSON.stringify(copy))
-        throw Error('Could not verify chat metadata. Reload before editing.');
+// Hydrate an independent working copy from the already-loaded chat. A normal
+// host chat save persists it, and the next normal load reads it back. Never
+// save or fetch a whole chat solely to initialize this namespace.
+export function importChatMetadata(meta, hasChat) {
+    if (!hasChat || !meta || Object.hasOwn(meta,'sloth_mb')) return false;
+    const previous = meta.STMemoryBooks;
+    if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return false;
+    meta.sloth_mb = structuredClone(previous);
+    return true;
 }
