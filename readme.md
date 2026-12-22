@@ -22,8 +22,8 @@ Back up your chats, lorebooks and settings. In SillyTavern, open Install extensi
     https://github.com/AmbasaS2/sloth-memory-books
 
 > [!IMPORTANT]
-> This fork uses the same internal identifier as Original Memory Books. Replace the original extension; do not run both together.
-> 원본 메모리북과 내부 식별자가 같습니다. 대화, 로어북, 설정을 백업한 뒤 원본과 교체하고 동시에 실행하지 마세요.
+> Memory Books (Sloth) uses a separate internal identifier and can be installed alongside the original. Enable automatic memory collection in only one extension per chat. If replacing an older installation of this extension, back up your data, remove only that installation, and reinstall using the URL above.
+> 메모리북 (Sloth)은 별도의 내부 식별자를 사용하므로 원작 확장과 함께 설치할 수 있습니다. 같은 채팅에서는 한 확장의 자동 기억 수집만 사용해 주세요. 이 확장의 이전 설치본을 교체할 때는 데이터를 백업하고 해당 설치본만 삭제한 뒤 위 주소로 재설치하세요.
 
 Open Memory Books from the Extensions menu. Choose your collection mode and connection profile. Other Sloth extensions are optional.
 
