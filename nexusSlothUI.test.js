@@ -492,7 +492,7 @@ test('Sloth Hide defaults on without overriding an existing choice', () => {
         vm.runInNewContext(migration, { settings, defaultSettings: { moduleSettings: { slothHideAfter: true } } });
         assert.equal(settings.moduleSettings.slothHideAfter, initial === undefined ? true : initial);
     }
-    assert.equal(JSON.parse(file('./locales/ko-kr.json')).sloth_mb_SlothRunRemainingMetric, '이번 범위 미수집');
+    assert.equal(JSON.parse(file('./locales/ko-kr.json')).sloth_mb_SlothRunRemainingMetric, '미수집 메시지');
 });
 
 test('home Side Prompts launches the shared popup without opening the settings drawer',async()=>{

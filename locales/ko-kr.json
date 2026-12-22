@@ -77,7 +77,7 @@
     "sloth_mb_SlothRunReviewTitle": "수집 내용 확인",
     "sloth_mb_SlothRunReviewPending": "저장 전 확인",
     "sloth_mb_SlothRunReviewHelp": "전체 번역으로 새 Scene과 Nexus 변경안을 함께 확인하세요. 저장하면 원문이 기록되고, 취소하면 이번 수집 결과를 버립니다.",
-    "sloth_mb_SlothRunProposedRange": "저장 예정 범위",
+    "sloth_mb_SlothRunProposedRange": "저장 예정",
     "sloth_mb_SlothSavedWithoutKeywords": "검색 키워드가 없는 기억도 저장했습니다. 해당 기억은 키워드 검색에서 불러오지 못할 수 있습니다.",
     "sloth_mb_SlothFailurePrepare": "수집 준비",
     "sloth_mb_SlothFailureResponse": "AI 응답 처리",
@@ -249,7 +249,7 @@
     "sloth_mb_SlothRunRemaining": "남은 메시지 ({{count}}개)",
     "sloth_mb_SlothRunScenes": "새 Scene",
     "sloth_mb_SlothRunReused": "이미 저장된 Scene {{count}}개를 재사용했습니다.",
-    "sloth_mb_SlothRunNexusChanges": "Nexus 추가·수정",
+    "sloth_mb_SlothRunNexusChanges": "Nexus 변경",
     "sloth_mb_SlothRunPreviousPrompt": "이전 수집 프롬프트",
     "sloth_mb_SlothRunDefaultPrompt": "기본 요약 프롬프트",
     "sloth_mb_SlothRetconUndoConfirm": "마지막 기억 조작을 되돌릴까요?",
@@ -2802,7 +2802,7 @@
   "sloth_mb_SlothRunStepDone": "완료",
   "sloth_mb_SlothRunStepActive": "진행 중",
   "sloth_mb_SlothRunStepWaiting": "대기",
-  "sloth_mb_SlothRunRemainingMetric": "이번 범위 미수집",
+  "sloth_mb_SlothRunRemainingMetric": "미수집 메시지",
   "sloth_mb_SlothRunSavedScenes": "새로운 기억",
   "sloth_mb_SlothRunUndo": "이번 수집 되돌리기",
   "sloth_mb_SlothRunRecover": "복구 확인",
@@ -2880,5 +2880,10 @@
   "sloth_mb_Workshop_NoArchives": "정리할 원본이 없습니다.",
   "sloth_mb_Workshop_DeleteOriginals": "원본 엔트리 삭제 (되돌리기 유지)",
   "sloth_mb_Workshop_ArchiveUndoRequired": "되돌리기 기록을 저장하지 못해 원본을 삭제하지 않았습니다. 선택 수를 줄이거나 저장 공간을 확인해 주세요.",
-  "sloth_mb_SlothRunOpenSource": "미완결 사건 (숨기지 않음)"
+  "sloth_mb_SlothRunOpenSource": "미완결 사건 (숨기지 않음)",
+  "sloth_mb_SlothRunRemainingOpen": "미수집 메시지 (미완결)",
+  "sloth_mb_SlothRunProposedSavedHidden": "저장 및 숨김 예정",
+  "sloth_mb_SlothRunSavedHidden": "저장 및 숨김 범위",
+  "sloth_mb_SlothRunProposedHide": "숨김 예정",
+  "sloth_mb_Workshop_TranslationRequest": "번역 요청 중 ({{count}}회차)"
 }

@@ -2579,9 +2579,14 @@ i.sloth_mb-composer-heart-outline { --sloth_mb-composer-svg: url("data:image/svg
     grid-template-columns: repeat(3,minmax(0,1fr));
     gap: 7px;
 }
+.popup.sloth_mb-popup .sloth_mb-collection-metrics > div {
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+}
 .popup.sloth_mb-popup .sloth_mb-collection-metrics strong {
     display: block;
-    margin-top: 4px;
+    margin-top: auto;
     font-size: 1.25em;
 }
 .popup.sloth_mb-popup .sloth_mb-collection-metrics small { overflow-wrap: anywhere; }

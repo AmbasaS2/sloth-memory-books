@@ -2585,7 +2585,7 @@
   "sloth_mb_SlothRunStepDone": "Done",
   "sloth_mb_SlothRunStepActive": "In progress",
   "sloth_mb_SlothRunStepWaiting": "Waiting",
-  "sloth_mb_SlothRunRemainingMetric": "Remaining in range",
+  "sloth_mb_SlothRunRemainingMetric": "未收集消息",
   "sloth_mb_SlothRunSavedScenes": "New memories",
   "sloth_mb_SlothRunUndo": "Undo this collection",
   "sloth_mb_SlothRunRecover": "Review recovery",
@@ -2669,5 +2669,10 @@
   "sloth_mb_Workshop_NoArchives": "没有可清理的原始条目。",
   "sloth_mb_Workshop_DeleteOriginals": "删除原始条目（保留撤销）",
   "sloth_mb_Workshop_ArchiveUndoRequired": "无法保存撤销记录，未删除原始条目。请减少所选条目或检查存储空间。",
-  "sloth_mb_SlothRunOpenSource": "未完成的事件（保持可见）"
+  "sloth_mb_SlothRunOpenSource": "未完成的事件（保持可见）",
+  "sloth_mb_SlothRunRemainingOpen": "未收集消息（未完成）",
+  "sloth_mb_SlothRunProposedSavedHidden": "计划保存并隐藏",
+  "sloth_mb_SlothRunSavedHidden": "已保存并隐藏",
+  "sloth_mb_SlothRunProposedHide": "计划隐藏",
+  "sloth_mb_Workshop_TranslationRequest": "第 {{count}} 次翻译请求…"
 }

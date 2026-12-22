@@ -1951,6 +1951,24 @@ async function loadWorkshopStoredLookup(ref,cache,loadedBooks=[],bookNames=null)
     if(cache)workshopStoredLookups.set(cache,{scope,pending});
     return pending;
 }
+function createCollectionTranslationProgress(root,signal,isClosed,workshopText,toastr){
+    let notice,count=0;
+    return {
+        next(){
+            if(isClosed()||signal?.aborted)return;
+            count++;
+            const message=workshopText('TranslationRequest','Translation request {{count}}…').replace('{{count}}',String(count));
+            const button=root.querySelector('[data-collection-translate-all]');
+            if(button)button.textContent=workshopText('Translating','Translating…')+' ('+count+')';
+            if(notice)notice.find?.('.toast-message')?.text?.(message);
+            else notice=toastr.info(message,'STMemoryBooks',
+                {timeOut:0,extendedTimeOut:0,tapToDismiss:false,hideDuration:0,closeDuration:0,preventDuplicates:false});
+        },
+        finish(){
+            if(notice){notice.stop?.(true,true);toastr.clear(notice,{force:true});notice.stop?.(true,true);notice=null;}
+        },
+    };
+}
 function mountCollectionTranslation(root,session,status,signal,isClosed,onError,t,workshopText){
     const title=root.querySelector('.sloth_mb-collection-heading');
     if(!title||root.querySelector('[data-collection-translate-all]'))return;
@@ -2031,7 +2049,7 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
         else toastr.warning(message,'STMemoryBooks');
     };
     const translationStatus=proposal?document.createElement('small'):null;
-    let showProposalProgress;
+    let showProposalProgress,finishCollectionTranslation;
     const collectionReview=!!collectionRoot;
     const renderMarkdown=(workshop||collectionReview)?createSlothHealthMarkdownRenderer(showdown.Converter,(value,options)=>DOMPurify.sanitize(value,{
         ...options,ALLOW_DATA_ATTR:false,ALLOW_ARIA_ATTR:false,FORBID_ATTR:[...options.FORBID_ATTR,'id','class','name'],
@@ -2047,17 +2065,21 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
     }
     const session=createSlothWorkshopTranslationSession({
         onStoredAvailability:available=>{if(originalToggle)originalToggle.hidden=!available;},
-        signal,locale,proposal,cache:translationCache,verifyOrigin:verify,renderMarkdown,
+        signal,locale,proposal,cache:translationCache,verifyOrigin:verify,renderMarkdown,progressivePage:collectionReview,
         onStart:startSlothTranslationNotice,onPreview:showSlothTranslationPreviewNotice,
         onReverseStart:()=>startSlothProgressNotice(t('Translating edited paragraphs back…','sloth_mb_Workshop_ReverseProgress')),
         labels:{translate:t('Translate','sloth_mb_SlothHealthViewTranslation'),
             original:t('Original','sloth_mb_SlothHealthViewOriginal'),
             edit:t('Edit','sloth_mb_Edit'),done:t('Done editing','sloth_mb_Workshop_EditDone'),
             discard:t('Discard translation edits','sloth_mb_Workshop_DiscardTranslationEdits')},
-        request:(sources,requestSignal,onTranslated)=>{
+        request:async(sources,requestSignal,onTranslated)=>{
             showProposalProgress?.();
-            return translateSlothWorkshopDrafts({
-                sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated,allowPartial:proposal});
+            const progress=collectionReview?createCollectionTranslationProgress(collectionRoot,requestSignal,()=>closed,workshopText,toastr):null;
+            if(progress)finishCollectionTranslation=progress.finish;
+            try{
+                return await translateSlothWorkshopDrafts({
+                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated,allowPartial:proposal,onRequest:progress?.next});
+            }finally{progress?.finish();if(finishCollectionTranslation===progress?.finish)finishCollectionTranslation=undefined;}
         },
         reverseRequest:workshop?(tasks,requestSignal)=>translateSlothWorkshopEdits({
             tasks,...translationProfile(),signal:requestSignal,verifyOrigin:verify}):undefined,
@@ -2200,7 +2222,7 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
         };
         return await showCollectionPopup(popup,signal);
     }
-    finally{closed=true;preparation?.abort();popup.onOpen=originalOpen;popup.onClosing=originalClose;delete popup.stmbWorkshopTranslationMount;delete popup.stmbProposalSources;session.dispose();}
+    finally{closed=true;finishCollectionTranslation?.();preparation?.abort();popup.onOpen=originalOpen;popup.onClosing=originalClose;delete popup.stmbWorkshopTranslationMount;delete popup.stmbProposalSources;session.dispose();}
 }
 
 async function loadServerWorld(name, signal) {

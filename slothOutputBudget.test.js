@@ -43,7 +43,7 @@ const ai=read('./nexusCollectionAI.js');
 function requestFixture({full={},text='{"events":[],"edits":[]}',tokens,failBudget=false}={}){
     const states=[],requests=[];
     const actual=vm.runInNewContext(section(ai,'function requester(','const originalMessages=')+'\nrequester',{
-        getSlothMaxResponseTokens,slothOutputLimitSuspected,
+        getSlothMaxResponseTokens,slothOutputLimitSuspected,estimateWorkshopTranslationOutput:()=>100,
         resolveConnection:()=>({api:'nanogpt',model:'z-ai/glm-5.3'}),
         oai_settings:{openai_max_tokens:4000,reasoning_effort:'high'},
         preflightSingleSlothCollection:async request=>{states.push('budget');if(failBudget)throw Object.assign(new Error('blocked'),{code:'STMB_SLOTH_INPUT_BUDGET'});return {input:39131,output:request.body.max_tokens};},
@@ -56,7 +56,8 @@ function requestFixture({full={},text='{"events":[],"edits":[]}',tokens,failBudg
         },
     });
     const s={moduleSettings:{maxTokens:4000,...(tokens===undefined?{}:{slothMaxResponseTokens:tokens})}};
-    return {states,requests,run:()=>actual({},s,null,true,()=>{},()=>{},null,(_phase,key)=>states.push(key))('source','Single collection',parseWholeSlothCollection)};
+    return {states,requests,run:()=>actual({},s,null,true,()=>{},()=>{},null,(_phase,key)=>states.push(key))('source','Single collection',parseWholeSlothCollection),
+        runTranslation:()=>actual({},s,null,true)('source','Workshop draft translation',value=>JSON.parse(value),['source'],()=>states.push('translation request'))};
 }
 test('whole collection publishes waiting only after preflight, then processing after response; sends one 20k request',async()=>{
     const f=requestFixture({full:{usage:{completion_tokens:4000},choices:[{finish_reason:'stop'}]}});
@@ -73,6 +74,15 @@ test('capacity rejection never displays waiting, never sends the request',async(
     await assert.rejects(f.run(),{code:'STMB_SLOTH_INPUT_BUDGET'});
     assert.deepEqual(f.states,['budget']);
     assert.equal(f.requests.length,0);
+});
+test('translation progress increments after preflight and only for requests that can be sent',async()=>{
+    const accepted=requestFixture();
+    await accepted.runTranslation();
+    assert.deepEqual(accepted.states,['budget','translation request','send']);
+    const blocked=requestFixture({failBudget:true});
+    await assert.rejects(blocked.runTranslation(),{code:'STMB_SLOTH_INPUT_BUDGET'});
+    assert.deepEqual(blocked.states,['budget']);
+    assert.equal(blocked.requests.length,0);
 });
 test('provider cutoff at a lower limit is not mislabeled as broken JSON; no second paid request',async()=>{
     const f=requestFixture({full:{choices:[{finish_reason:'length'}],usage:{completion_tokens:4000}},text:'{"events":['});

@@ -301,7 +301,7 @@ export function nexusHoldReason(item){
 }
 export async function showSlothCollectionResult(result, { review = false, signal, show = popup => popup.show() } = {}) {
     const { status, message, scenes = [], reused = 0, nexusChanges = [], heldNexus = [], savedRanges = [],
-        remainingRanges = [], remainingCount = 0, remainingInRange = remainingCount, unclassifiedRanges = [], openRanges = [], hiddenMessages, hiddenRanges = [], hideAfter, elapsed,
+        remainingRanges = [], remainingInRange = 0, remainingCount = remainingInRange, unclassifiedRanges = [], openRanges = [], hiddenMessages, hiddenRanges = [], hideAfter, elapsed,
         skippedScenes = 0, skippedNexusEdits = 0, undoId = '', canRetry = false, sideCount = 0 } = result;
     const title = review ? label('ReviewTitle', 'Review collected memories') : label('Result', 'Collection result');
     const statusText = review ? label('ReviewPending', 'Ready to save') : ({
@@ -323,6 +323,20 @@ export async function showSlothCollectionResult(result, { review = false, signal
         '<h4>' + html(tr('SlothHealthReviewAfter', 'After')) + '</h4><pre data-sloth_mb-workshop-translate>' + html(change.after) + '</pre></details>').join('');
     const metric = (text, count) => '<div><small>' + html(text) + '</small><strong>' + html(number(count)) + '</strong></div>';
     const complete = hiddenMessages !== undefined;
+    // Compare actual message coverage rather than array shape (adjacent
+    // ranges may have been partitioned differently).
+    const normalizedRanges=values=>{
+        const merged=[];
+        for(const [a,b] of [...values].sort((x,y)=>x[0]-y[0]||x[1]-y[1])){
+            const last=merged.at(-1);
+            if(last&&a<=last[1]+1)last[1]=Math.max(last[1],b);
+            else merged.push([a,b]);
+        }
+        return JSON.stringify(merged);
+    };
+    const same=(a,b)=>normalizedRanges(a)===normalizedRanges(b);
+    const combined=complete&&hideAfter&&hiddenMessages!==null&&savedRanges.length>0&&same(savedRanges,hiddenRanges);
+    const combinedOpen=(remainingCount||complete)&&remainingRanges.length>0&&same(remainingRanges,openRanges);
     const root = document.createElement('div');
     root.className = 'sloth_mb-sloth-review sloth_mb-mini-input sloth_mb-collection-result';
     root.innerHTML = (review ? '<div class="sloth_mb-collection-review-heading"><h3 class="sloth_mb-collection-heading">' + icon('book') +
@@ -334,20 +348,21 @@ export async function showSlothCollectionResult(result, { review = false, signal
         html(statusText) + '</strong>' + (message ? '<p>' + html(message) + '</p>' : '') + '</div>') +
         (review || complete || status === 'empty' ? '<div class="sloth_mb-collection-metrics">' +
             metric(label('Scenes', 'New Scenes'), scenes.length) + metric(label('NexusChanges', 'Nexus changes'), nexusChanges.length) +
-            metric(label('RemainingMetric', 'Remaining in range'), remainingInRange) + '</div>' : '') +
+            metric(label('RemainingMetric', 'Uncollected messages'), remainingCount) + '</div>' : '') +
         (sceneRows ? '<section><h4>' + html(label('SavedScenes', 'New memories')) + '</h4>' + sceneRows + '</section>' : '') +
         (reused ? '<small>' + html(label('Reused', '{{count}} already saved Scenes reused.').replace('{{count}}', number(reused))) + '</small>' : '') +
         (nexusRows ? '<section><h4>' + html(label('NexusChanges', 'Nexus changes')) + '</h4>' + nexusRows + '</section>' : '') +
         (heldNexus.length?'<section class="sloth_mb-sloth-warning"><h4>'+html(tr('NexusHoldTitle','Held Nexus proposals'))+' · '+number(heldNexus.length)+'</h4>'+
             heldNexus.map(item=>'<details><summary>'+html(nexusHoldReason(item))+'</summary><pre>'+html(item.content)+'</pre></details>').join('')+
             '<small>'+html(tr('NexusHoldHint','Review held Nexus proposals in Memory Books.'))+'</small></section>':'')+
-        summary((review ? pair(label('ProposedRange', 'Ranges to save'), ranges(savedRanges)) : complete ? pair(label('SavedRange', 'Saved ranges'), ranges(savedRanges)) : '') +
-            (hiddenMessages === undefined ? '' : pair(label('Hide', 'Hide'),
+        summary((combined ? pair(review ? label('ProposedSavedHidden', 'Save and hide') : label('SavedHidden', 'Saved and hidden'), ranges(savedRanges)) :
+            (review ? pair(label('ProposedRange', 'Ranges to save'), ranges(savedRanges)) : complete ? pair(label('SavedRange', 'Saved ranges'), ranges(savedRanges)) : '') +
+            (hiddenMessages === undefined ? '' : pair(review ? label('ProposedHide', 'Ranges to hide') : label('Hide', 'Hide'),
                 !hideAfter ? label('HideOff', 'Off') : hiddenMessages === null
-                    ? tr('SlothStatsNotVerified', 'Not verified') : ranges(hiddenRanges))) +
+                    ? tr('SlothStatsNotVerified', 'Not verified') : ranges(hiddenRanges)))) +
             (remainingCount || hiddenMessages !== undefined
-                ? pair(label('Remaining', 'Messages left ({{count}})').replace('{{count}}', number(remainingCount)), ranges(remainingRanges)) : '') +
-            (openRanges.length ? pair(label('OpenSource', 'Unfinished events (kept visible)'), ranges(openRanges)) : '') +
+                ? pair(combinedOpen ? label('RemainingOpen', 'Uncollected messages (unfinished)') : label('RemainingMetric', 'Uncollected messages'), ranges(remainingRanges)) : '') +
+            (openRanges.length&&!combinedOpen ? pair(label('OpenSource', 'Unfinished events (kept visible)'), ranges(openRanges)) : '') +
             (unclassifiedRanges.length ? pair(label('Unclassified', 'Not classified by AI (still uncollected)'), ranges(unclassifiedRanges)) : '') +
             (review && sideCount ? pair(tr('SlothSidePromptAction', 'Run Side Prompts'), number(sideCount)) : '') +
             (!review ? pair(tr('SlothStatsElapsed', 'Total elapsed time'), (Math.round(elapsed / 100) / 10).toLocaleString() + ' s') : '')) +

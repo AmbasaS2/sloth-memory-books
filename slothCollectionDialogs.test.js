@@ -49,7 +49,8 @@ test('review uses Save and Cancel with translatable titles, before/after bodies 
     assert.match(h.root.innerHTML,/Cancel discards this collection/);
     assert.doesNotMatch(h.root.innerHTML,/class="sloth_mb-collection-result-state"/);
     assert.equal((h.root.innerHTML.match(/class="sloth_mb-collection-summary-inner"/g)||[]).length,2);
-    assert.match(h.root.innerHTML,/Ranges to save/);
+    assert.match(h.root.innerHTML,/Save and hide 0-1/);
+    assert.doesNotMatch(h.root.innerHTML,/Ranges to save|Ranges to hide/);
     assert.equal((h.root.innerHTML.match(/data-sloth_mb-workshop-translation-group/g)||[]).length,2);
     assert.equal((h.root.innerHTML.match(/data-sloth_mb-workshop-translate>/g)||[]).length,5);
     assert.match(h.root.innerHTML,/Scene &lt;one&gt;/);
@@ -124,12 +125,12 @@ test('Hide shows only the actual ranges for preview and saved results; off and u
     for(const review of [true,false]){
         const h=setup(1);
         await h.run({...fixture,hiddenMessages:43,hiddenRanges:[[0,42]]},{review});
-        assert.match(h.root.innerHTML,/Hide 0-42/);
+        assert.match(h.root.innerHTML,review?/Ranges to hide 0-42/:/Hide 0-42/);
         assert.doesNotMatch(h.root.innerHTML,/Hide 43|Hidden: 43/);
         const noHide=setup(1);await noHide.run({...fixture,hideAfter:false,hiddenMessages:0,hiddenRanges:[]},{review});
-        assert.match(noHide.root.innerHTML,/Hide Off/);
+        assert.match(noHide.root.innerHTML,review?/Ranges to hide Off/:/Hide Off/);
         const unknown=setup(1);await unknown.run({...fixture,hiddenMessages:null,hiddenRanges:[]},{review});
-        assert.match(unknown.root.innerHTML,/Hide Not verified/);
+        assert.match(unknown.root.innerHTML,review?/Ranges to hide Not verified/:/Hide Not verified/);
         const empty=setup(1);await empty.run({...fixture,hiddenMessages:0,hiddenRanges:[]},{review});
         assert.doesNotMatch(empty.root.innerHTML,/Hide 0|Hidden: 0/);
     }
@@ -174,4 +175,23 @@ test('range picker is immediately editable and confirms local selection in one n
     const cancelled=run(messages,{roleNames:{nexus:'N',memory:'M'},interactiveRange:true,chatLength:201,
         prepareRange:()=>assert.fail('Cancel must not prepare source'),show:p=>p.show()});
     assert.ok(dialog.dlg.open);await dialog.complete(0);assert.equal(await cancelled,null);
+});
+
+
+test('identical ranges combine without losing different hide, unfinished, or unclassified coverage',async()=>{
+    for(const review of [true,false]){
+        const h=setup(1);
+        await h.run({...fixture,savedRanges:[[0,4]],hiddenRanges:[[0,2],[3,4]],hiddenMessages:5,
+            remainingRanges:[[5,8]],remainingCount:4,remainingInRange:2,openRanges:[[5,6],[7,8]]},{review});
+        assert.match(h.root.innerHTML,review?/Save and hide 0-4/:/Saved and hidden 0-4/);
+        assert.match(h.root.innerHTML,/<small>Uncollected messages<\/small><strong>4<\/strong>/);
+        assert.match(h.root.innerHTML,/Uncollected messages \(unfinished\) 5-8/);
+        assert.doesNotMatch(h.root.innerHTML,/Unfinished events \(kept visible\)/);
+        const different=setup(1);await different.run({...fixture,savedRanges:[[0,4]],hiddenRanges:[[0,2]],
+            remainingRanges:[[5,8]],remainingCount:4,remainingInRange:2,openRanges:[[5,6]],unclassifiedRanges:[[7,8]]},{review});
+        assert.match(different.root.innerHTML,review?/Ranges to save 0-4Ranges to hide 0-2/:/Saved ranges 0-4Hide 0-2/);
+        assert.match(different.root.innerHTML,/Uncollected messages 5-8/);
+        assert.match(different.root.innerHTML,/Unfinished events \(kept visible\) 5-6/);
+        assert.match(different.root.innerHTML,/Not classified by AI \(still uncollected\) 7-8/);
+    }
 });

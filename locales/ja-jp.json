@@ -2585,7 +2585,7 @@
   "sloth_mb_SlothRunStepDone": "Done",
   "sloth_mb_SlothRunStepActive": "In progress",
   "sloth_mb_SlothRunStepWaiting": "Waiting",
-  "sloth_mb_SlothRunRemainingMetric": "Remaining in range",
+  "sloth_mb_SlothRunRemainingMetric": "未収集メッセージ",
   "sloth_mb_SlothRunSavedScenes": "New memories",
   "sloth_mb_SlothRunUndo": "Undo this collection",
   "sloth_mb_SlothRunRecover": "Review recovery",
@@ -2669,5 +2669,10 @@
   "sloth_mb_Workshop_NoArchives": "整理できる原本はありません。",
   "sloth_mb_Workshop_DeleteOriginals": "原本エントリを削除（取り消し可能）",
   "sloth_mb_Workshop_ArchiveUndoRequired": "取り消し履歴を保存できなかったため、原本は削除されませんでした。選択数や保存容量を確認してください。",
-  "sloth_mb_SlothRunOpenSource": "未完了の事件（非表示にしない）"
+  "sloth_mb_SlothRunOpenSource": "未完了の事件（非表示にしない）",
+  "sloth_mb_SlothRunRemainingOpen": "未収集メッセージ（未完了）",
+  "sloth_mb_SlothRunProposedSavedHidden": "保存・非表示予定",
+  "sloth_mb_SlothRunSavedHidden": "保存・非表示済み",
+  "sloth_mb_SlothRunProposedHide": "非表示予定",
+  "sloth_mb_Workshop_TranslationRequest": "翻訳リクエスト {{count}} 回目…"
 }

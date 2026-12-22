@@ -2585,7 +2585,7 @@
   "sloth_mb_SlothRunStepDone": "Done",
   "sloth_mb_SlothRunStepActive": "In progress",
   "sloth_mb_SlothRunStepWaiting": "Waiting",
-  "sloth_mb_SlothRunRemainingMetric": "Remaining in range",
+  "sloth_mb_SlothRunRemainingMetric": "Mesej belum dikumpulkan",
   "sloth_mb_SlothRunSavedScenes": "New memories",
   "sloth_mb_SlothRunUndo": "Undo this collection",
   "sloth_mb_SlothRunRecover": "Review recovery",
@@ -2669,5 +2669,10 @@
   "sloth_mb_Workshop_NoArchives": "Tiada entri asal yang boleh dibuang.",
   "sloth_mb_Workshop_DeleteOriginals": "Buang entri asal (kekalkan buat asal)",
   "sloth_mb_Workshop_ArchiveUndoRequired": "Entri asal tidak dibuang kerana sejarah buat asal gagal disimpan. Kurangkan pilihan atau semak storan.",
-  "sloth_mb_SlothRunOpenSource": "Peristiwa belum selesai (kekal kelihatan)"
+  "sloth_mb_SlothRunOpenSource": "Peristiwa belum selesai (kekal kelihatan)",
+  "sloth_mb_SlothRunRemainingOpen": "Mesej belum dikumpulkan (belum selesai)",
+  "sloth_mb_SlothRunProposedSavedHidden": "Simpan dan sembunyikan",
+  "sloth_mb_SlothRunSavedHidden": "Disimpan dan disembunyikan",
+  "sloth_mb_SlothRunProposedHide": "Julat untuk disembunyikan",
+  "sloth_mb_Workshop_TranslationRequest": "Permintaan terjemahan {{count}}…"
 }

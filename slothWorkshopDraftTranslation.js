@@ -79,7 +79,7 @@ export async function requestSlothWorkshopTranslationParts(sources,request,signa
     }
 }
 
-export async function resolveSlothWorkshopTranslations(sources,{locale,cache,request,signal,page}){
+export async function resolveSlothWorkshopTranslations(sources,{locale,cache,request,signal,page,onResolved}){
     signal?.throwIfAborted();
     const values=new Map(),missing=[];
     for(const source of new Set(sources)){
@@ -88,16 +88,20 @@ export async function resolveSlothWorkshopTranslations(sources,{locale,cache,req
         else if(!source.trim()||isClearlyInWorkshopTarget(source,locale)){values.set(source,source);cache.set(locale,source,source);}
         else missing.push(source);
     }
+    if(values.size)onResolved?.(values);
     if(missing.length){
         const remember=(parts,translated)=>{
             signal?.throwIfAborted();
             if(!Array.isArray(translated)||translated.length!==parts.length)return;
+            const resolved=new Map();
             parts.forEach((source,i)=>{
                 if(typeof translated[i]!=='string'||!translated[i].trim())return;
                 if(values.has(source))return;
                 values.set(source,translated[i]);
                 cache.set(locale,source,translated[i]);
+                resolved.set(source,translated[i]);
             });
+            if(resolved.size)onResolved?.(resolved);
         };
         try{
             const result=await request(missing,signal,remember);
@@ -114,7 +118,7 @@ export async function resolveSlothWorkshopTranslations(sources,{locale,cache,req
     return sources.map(source=>values.get(source));
 }
 
-export function createSlothWorkshopTranslationSession({labels,request,proposal=false,reverseRequest,renderMarkdown,onError,onStart,onPreview,onReverseStart,signal,locale='en',cache,verifyOrigin=()=>{},onStoredAvailability}){
+export function createSlothWorkshopTranslationSession({labels,request,proposal=false,reverseRequest,renderMarkdown,onError,onStart,onPreview,onReverseStart,signal,locale='en',cache,verifyOrigin=()=>{},onStoredAvailability,progressivePage=false}){
     const ownsCache=!cache;
     cache??=createSlothWorkshopTranslationCache();
     const controller=new AbortController(),mounted=new WeakSet(),groups=new Set();
@@ -247,7 +251,29 @@ export function createSlothWorkshopTranslationSession({labels,request,proposal=f
                 if(saved)next.set(source,saved);
                 else missing.push(source);
             }
-            const values=await resolveSlothWorkshopTranslations(missing,{locale,cache,request,signal:controller.signal,page:page??next});
+            // Read-only collection previews can publish each validated response
+            // in place, without rebuilding the dialog or reopening disclosures.
+            const previous=page,fieldsBySource=new Map();
+            if(progressivePage)for(const state of groups)if(state.group.isConnected)for(const field of state.fields){
+                const original=field.read()??'';
+                if(!fieldsBySource.has(original))fieldsBySource.set(original,[]);
+                fieldsBySource.get(original).push({state,field});
+            }
+            const paint=progressivePage?entries=>{
+                controller.signal.throwIfAborted();verifyOrigin();
+                const affected=new Set();
+                for(const [original,value] of entries){
+                    next.set(original,value);
+                    page=next;
+                    for(const {state,field} of fieldsBySource.get(original)??[]){
+                        if(!state.group.isConnected||!field.source.isConnected||field.read()!==original)continue;
+                        preview(field);affected.add(state);
+                    }
+                }
+                for(const state of affected)state.view(true);
+            }:undefined;
+            if(paint&&next.size)paint(next);
+            const values=await resolveSlothWorkshopTranslations(missing,{locale,cache,request,signal:controller.signal,page:previous??next,onResolved:paint});
             controller.signal.throwIfAborted();verifyOrigin();
             for(const [field,original] of originals)if(!field.source.isConnected||field.read()!==original)return false;
             partial=false;
@@ -256,7 +282,7 @@ export function createSlothWorkshopTranslationSession({labels,request,proposal=f
                 else next.set(source,values[i]);
             });
             page=next;
-            for(const state of groups)if(state.group.isConnected){
+            if(!progressivePage)for(const state of groups)if(state.group.isConnected){
                 for(const field of state.fields)preview(field);
                 state.view(true);
             }

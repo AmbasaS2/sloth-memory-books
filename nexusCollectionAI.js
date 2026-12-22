@@ -151,7 +151,7 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
         const { nanogpt_provider, nanogpt_payg_override, reasoning_effort } = oai_settings;
         Object.assign(extra, { nanogpt_provider, nanogpt_payg_override, reasoning_effort });
     }
-    return async (prompt,phase,parse=parseStrictJSON,translationSources=null)=>{
+    return async (prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest)=>{
         if(signal?.aborted)throw new Error('Collection cancelled.');
         let estimate=null;
         const workshop=phase.startsWith('Workshop Scene')||['Workshop keywords','Nexus health review','Memory revision',
@@ -175,6 +175,8 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
             }
             verifyOrigin();
             if(phase==='Single collection')onPhase?.('Writing memories','sloth_mb_SlothMiniWaiting');
+            signal?.throwIfAborted();
+            onRequest?.();
             return estimate;
         }:null;
         let response;
@@ -1323,12 +1325,12 @@ export async function translateSlothSideDraft({source,locale,profile,settings,si
 
 // Explicit grouped preview. Capacity rejection can split fields before sending;
 // a paid failed response is never retried automatically.
-export async function translateSlothWorkshopDrafts({sources,locale,profile,settings,signal,verifyOrigin=()=>{},onTranslated,allowPartial=false}){
+export async function translateSlothWorkshopDrafts({sources,locale,profile,settings,signal,verifyOrigin=()=>{},onTranslated,allowPartial=false,onRequest}){
     verifyOrigin();
     const ask=requester(profile,settings,signal,true,()=>{},verifyOrigin);
     return requestSlothWorkshopTranslationParts(sources,async parts=>{
         verifyOrigin();
-        const raw=await ask(buildWorkshopDraftTranslationPrompt(parts,locale),'Workshop draft translation',parseStrictJSON,parts);
+        const raw=await ask(buildWorkshopDraftTranslationPrompt(parts,locale),'Workshop draft translation',parseStrictJSON,parts,onRequest);
         signal?.throwIfAborted();verifyOrigin();
         return validateSlothWorkshopTranslations(raw,parts.length,allowPartial);
     },signal,onTranslated);

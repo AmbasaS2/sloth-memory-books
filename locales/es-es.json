@@ -2585,7 +2585,7 @@
   "sloth_mb_SlothRunStepDone": "Done",
   "sloth_mb_SlothRunStepActive": "In progress",
   "sloth_mb_SlothRunStepWaiting": "Waiting",
-  "sloth_mb_SlothRunRemainingMetric": "Remaining in range",
+  "sloth_mb_SlothRunRemainingMetric": "Mensajes sin recopilar",
   "sloth_mb_SlothRunSavedScenes": "New memories",
   "sloth_mb_SlothRunUndo": "Undo this collection",
   "sloth_mb_SlothRunRecover": "Review recovery",
@@ -2669,5 +2669,10 @@
   "sloth_mb_Workshop_NoArchives": "No hay originales que se puedan eliminar.",
   "sloth_mb_Workshop_DeleteOriginals": "Eliminar originales (conservar deshacer)",
   "sloth_mb_Workshop_ArchiveUndoRequired": "No se eliminaron los originales: no se pudo guardar el historial. Selecciona menos entradas o comprueba el almacenamiento.",
-  "sloth_mb_SlothRunOpenSource": "Eventos pendientes (visibles)"
+  "sloth_mb_SlothRunOpenSource": "Eventos pendientes (visibles)",
+  "sloth_mb_SlothRunRemainingOpen": "Mensajes sin recopilar (inconclusos)",
+  "sloth_mb_SlothRunProposedSavedHidden": "Guardar y ocultar",
+  "sloth_mb_SlothRunSavedHidden": "Guardados y ocultos",
+  "sloth_mb_SlothRunProposedHide": "Rangos por ocultar",
+  "sloth_mb_Workshop_TranslationRequest": "Solicitud de traducción {{count}}…"
 }

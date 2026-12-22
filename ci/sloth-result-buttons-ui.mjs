@@ -32,7 +32,7 @@ try{
      window.openReview=()=>{
        window.translationCalls=0;
        let showing=false;
-       window.resultPromise=fn({status:'review',scenes:[{comment:'Fixture scene',content:'Original body'}],nexusChanges:[],remainingInRange:3,hiddenMessages:0,hideAfter:false},
+       window.resultPromise=fn({status:'review',scenes:[{comment:'Fixture scene',content:'Original body'}],nexusChanges:[{title:'Fixture nexus',after:'Revised body'}],remainingInRange:1,remainingCount:3,remainingRanges:[[9,11]],openRanges:[[9,11]],savedRanges:[[5,8]],hiddenRanges:[[5,8]],hiddenMessages:4,hideAfter:true},
          {review:true,show:popup=>{
            const status=document.createElement('small');
            mountTranslation(popup.dlg.querySelector('.sloth_mb-collection-result'),{togglePage:async()=>{window.translationCalls++;return showing=!showing;}},status,null,()=>false,()=>{},translate,(_,v)=>v);
@@ -76,6 +76,17 @@ try{
         headerHeight:h.height,headerWidth:h.width,descendant:title.contains(info),overflow:head.scrollWidth-head.clientWidth};
     });
     const closed=await readLayout();
+    const metricLayout=await page.locator('.sloth_mb-collection-metrics > div').evaluateAll(cards=>cards.map(card=>{
+      const strong=card.querySelector('strong'),r=card.getBoundingClientRect(),n=strong.getBoundingClientRect();
+      return {bottom:r.bottom,numberBottom:n.bottom,number:strong.textContent,overflow:card.scrollWidth-card.clientWidth};
+    }));
+    assert.equal(metricLayout[2].number,'3');
+    for(const card of metricLayout){
+      assert.ok(card.overflow<=1,JSON.stringify(metricLayout));
+      assert.ok(Math.abs(card.numberBottom-metricLayout[0].numberBottom)<=1,JSON.stringify(metricLayout));
+    }
+    const rangeRows=page.locator('.sloth_mb-collection-result .sloth_mb-mini-range-summary dd');
+    assert.equal(await rangeRows.count(),2);
     assert.ok(closed.descendant);assert.ok(closed.overflow<=1,JSON.stringify(closed));
     await info.click();
     assert.equal(await info.getAttribute('aria-expanded'),'true');

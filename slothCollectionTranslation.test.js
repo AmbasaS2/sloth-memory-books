@@ -43,3 +43,19 @@ test('collection translation can be retried after a failed request',async()=>{
     assert.equal(status.hidden,true);
     assert.equal(button.textContent,'View original');
 });
+
+
+test('request progress updates one notice, counts only reported sends and clears on close',()=>{
+    const start=source.indexOf('function createCollectionTranslationProgress(');
+    const ctx={};vm.runInNewContext(source.slice(start,source.indexOf('function mountCollectionTranslation(')),ctx);
+    let shown=0,cleared=0,closed=false;
+    const button={},messages=[],notice={find:()=>({text:value=>messages.push(value)}),stop(){}};
+    const toastr={info:value=>{shown++;messages.push(value);return notice;},clear:value=>{assert.equal(value,notice);cleared++;}};
+    const progress=ctx.createCollectionTranslationProgress({querySelector:()=>button},null,()=>closed,(_,value)=>value,toastr);
+    assert.equal(shown,0);
+    progress.next();progress.next();progress.next();
+    assert.equal(shown,1);assert.deepEqual(messages,['Translation request 1…','Translation request 2…','Translation request 3…']);
+    assert.equal(button.textContent,'Translating… (3)');
+    closed=true;progress.next();progress.finish();progress.finish();
+    assert.equal(messages.length,3);assert.equal(cleared,1);
+});

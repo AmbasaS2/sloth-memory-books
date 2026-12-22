@@ -238,3 +238,50 @@ test('a conflicting preview ID stays original while independent mappings survive
     assert.deepEqual(validateSlothWorkshopTranslations(raw,3,true),['one',null,null]);
     assert.throws(()=>validateSlothWorkshopTranslations(raw,3));
 });
+
+
+test('collection page publishes completed request parts in place, retains earlier parts on failure and reuses them',async()=>{
+    const {group,nodes}=fakeGroup(['First title','Second title'],true);
+    for(const node of nodes){node.ownerDocument=group.ownerDocument;node.hasAttribute=()=>false;}
+    let finish,attempt=0;
+    const calls=[];
+    const session=createSlothWorkshopTranslationSession({proposal:true,progressivePage:true,labels:{translate:'Translate',original:'Original'},
+        locale:'ko',request:(sources,signal,onTranslated)=>{
+            calls.push(sources);
+            if(attempt++===0){
+                onTranslated([sources[0]],['First translation']);
+                return new Promise((resolve,reject)=>{finish=()=>reject(Error('provider failed'));});
+            }
+            return Promise.resolve(['Second translation']);
+        }});
+    session.mount(group);
+    const pending=session.togglePage();
+    assert.equal(nodes[0].preview.value,'First translation');
+    assert.equal(nodes[0].hidden,true);
+    assert.equal(nodes[1].hidden,false);
+    assert.equal(nodes[0].value,'First title');
+    finish();
+    assert.equal(await pending,true);
+    assert.equal(session.partial,true);
+    assert.equal(nodes[0].preview.value,'First translation');
+    assert.equal(await session.togglePage(),false);
+    assert.equal(await session.togglePage(),true);
+    assert.deepEqual(calls,[['First title','Second title'],['Second title']]);
+    assert.equal(nodes[1].preview.value,'Second translation');
+    assert.equal(session.partial,false);
+    session.dispose();
+});
+test('collection page ignores late chunks after cancellation and preserves source fields',async()=>{
+    const {group,nodes}=fakeGroup(['Pending title'],true);
+    for(const node of nodes){node.ownerDocument=group.ownerDocument;node.hasAttribute=()=>false;}
+    let complete;
+    const session=createSlothWorkshopTranslationSession({proposal:true,progressivePage:true,labels:{translate:'Translate',original:'Original'},
+        request:(_sources,_signal,onTranslated)=>new Promise((resolve,reject)=>{
+            complete=()=>{try{onTranslated(['Pending title'],['Late translation']);resolve(['Late translation']);}catch(error){reject(error);}};
+        })});
+    session.mount(group);
+    const pending=session.togglePage();
+    session.dispose();complete();
+    await assert.rejects(pending);
+    assert.equal(nodes[0].preview,undefined);assert.equal(nodes[0].value,'Pending title');
+});

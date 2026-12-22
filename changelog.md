@@ -7,6 +7,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.105
+
+- Show collection-review translation request progress in one updated notice and render each completed translation in place, retaining successful previews if a later request fails.
+- Use concise Nexus and uncollected-message labels; keep the uncollected count consistent with its displayed ranges.
+- Combine matching save/hide and unfinished/uncollected ranges, while keeping different, disabled, unverified or unclassified ranges distinct.
+
 ## 9.5.0-ambasa.89
 
 - Open debug logs in a native SillyTavern popup instead of expanding the settings panel.
