@@ -1,0 +1,45 @@
+name: Memory Books regression
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5.0.0
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: node --test
+      - run: bun run build
+      - run: STMB_REQUIRE_SOURCE_MAP=1 node --test settingsTemplatePrecompile.test.js
+      - run: node --check index.build.js
+      - uses: actions/upload-artifact@v6.0.0
+        with:
+          name: verified-memory-books-bundle
+          path: |
+            index.build.js
+            style.build.css
+          retention-days: 7
+  review-layout:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5.0.0
+        with:
+          node-version: '22'
+      - name: Install browser fixture
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sloth-ui" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/sloth-ui/node_modules/.bin/playwright" install --with-deps chromium
+      - run: node ci/sloth-result-buttons-ui.mjs

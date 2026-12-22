@@ -1,0 +1,47 @@
+// Copyright (C) 2024–2026 Aiko Hanasaki
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { Handlebars } from '../../../../lib.js';
+
+export const summaryPromptsTableTemplate = Handlebars.compile(`
+<table style="width: 100%; border-collapse: collapse;">
+  <thead>
+    <tr>
+      <th data-i18n="sloth_mb_PromptManager_DisplayName">Display Name</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{#if items}}
+      {{#each items}}
+        <tr data-preset-key="{{key}}" style="cursor: pointer; border-bottom: 1px solid var(--SmartThemeBorderColor);">
+          <td style="padding: 8px;">
+            <span class="sloth_mb-preset-name">{{displayName}}</span>
+            <span class="sloth_mb-inline-actions" style="float: right; display: inline-flex; gap: 10px;">
+              <button class="sloth_mb-action sloth_mb-action-edit" title="Edit" aria-label="Edit" data-i18n="[title]sloth_mb_Edit;[aria-label]sloth_mb_Edit" style="background:none;border:none;cursor:pointer;">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              {{#unless disableDuplicate}}
+                <button class="sloth_mb-action sloth_mb-action-duplicate" title="Duplicate" aria-label="Duplicate" data-i18n="[title]sloth_mb_Duplicate;[aria-label]sloth_mb_Duplicate" style="background:none;border:none;cursor:pointer;">
+                  <i class="fa-solid fa-copy"></i>
+                </button>
+              {{/unless}}
+              <button class="sloth_mb-action sloth_mb-action-delete" title="Delete" aria-label="Delete" data-i18n="[title]sloth_mb_Delete;[aria-label]sloth_mb_Delete" style="background:none;border:none;cursor:pointer;">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </span>
+            {{#if usageNote}}
+              <small class="opacity70p" style="display: block; margin-top: 4px;">{{usageNote}}</small>
+            {{/if}}
+          </td>
+        </tr>
+      {{/each}}
+    {{else}}
+      <tr>
+        <td>
+          <div class="opacity50p" data-i18n="sloth_mb_PromptManager_NoPresets">No presets available</div>
+        </td>
+      </tr>
+    {{/if}}
+  </tbody>
+</table>
+`);

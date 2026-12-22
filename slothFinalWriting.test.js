@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import { SLOTH_R07_OPENING, SLOTH_R07_CLOSING, SLOTH_R07_DISPLAY_TEXT } from './slothR07Prompt.js';
+const source=readFileSync(new URL('./nexusCollectionAI.js',import.meta.url),'utf8');
+test('single collection uses the new writing guidance for the built-in preset and keeps custom presets',()=>{
+    const single=source.slice(source.indexOf('export async function composeSingleSlothCollection('),source.indexOf('export async function retryApprovedSlothScenes('));
+    assert.match(single,/DEFAULT_SLOTH_COLLECTION_PROMPTS\.plan\.replace\(/);
+    assert.match(single,/getActiveSlothSummaryPreset\(settings\)/);
+    assert.match(single,/preset\.id==='builtin'/);
+    assert.match(single,/preset\.text/);
+    assert.match(single,/Keep both causal boundaries; distinguish completed outcomes from unfinished incidents/);
+    assert.match(single,/each person’s decision and responsibility, and the specific act acknowledged in an apology/);
+    assert.match(single,/original unit, counted action or object and speaker/);
+    assert.match(single,/same source-supported wording in Scene, Result and Nexus/);
+    assert.match(SLOTH_R07_DISPLAY_TEXT,/a later unsolicited action with the later reaction/);
+    assert.match(SLOTH_R07_DISPLAY_TEXT,/each distinct apology, including whether contact occurred without asking/);
+    assert.match(SLOTH_R07_CLOSING,/leave the final unanswered exchange open/);
+    assert.equal(SLOTH_R07_DISPLAY_TEXT,[...SLOTH_R07_OPENING.slice(1),SLOTH_R07_CLOSING].join('\n\n'));
+    assert.match(single,/useBuiltInWriting \? r07Opening/);
+    assert.match(single,/useBuiltInWriting && r07Closing \? \[r07Closing\]/);
+    assert.match(SLOTH_R07_DISPLAY_TEXT,/ordinary life, humor, shared experiences, exploration, work, action/);
+    assert.match(SLOTH_R07_CLOSING,/If a negotiation is central to the source/);
+    assert.match(single,/evidencePolicyVersion=6/);
+    assert.doesNotMatch(single,/silently enumerate every independent change/i);
+});

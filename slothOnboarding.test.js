@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {slothBudgetRoleSnapshot} from "./slothOnboarding.js";
+const ref={type:"character",avatarUrl:"a.png",fileName:"branch"};
+test("only an absent Memory Books settings root receives new recall defaults",()=>{
+ const source=readFileSync(new URL("./index.js",import.meta.url),"utf8");
+ const prefix=source.slice(source.indexOf("function initializeSettings() {"),source.indexOf("const lockNormalization = ensureCharacterMemoryBookLocks"));
+ const init=new Function("extension_settings","deepClone","defaultSettings","SLOTH_NPC_RECORDS_ID",prefix+"} initializeSettings();");
+ const defaults={moduleSettings:{nexusOlderSceneMode:"vector",nexusDetailRecallMode:"vector",nexusRecallModes:{}}};
+ const install=state=>init(state,structuredClone,defaults,"sloth-npc-records");
+ const fresh={};
+ install(fresh);
+ const m=fresh.sloth_mb.moduleSettings;
+ assert.equal(m.nexusOlderSceneMode,"keyword");
+ assert.deepEqual(m.nexusRecallModes,{core:"constant",continuity:"constant",lt:"keyword",npc:"keyword"});
+ assert.deepEqual(m.slothSideRecallModes,{"sloth-npc-records":"keyword"});
+ m.nexusOlderSceneMode="vector";
+ for(const saved of [{},{migrationVersion:4},{moduleSettings:{}},{moduleSettings:{nexusRecallModes:{lt:"vector"}}},fresh.sloth_mb]){
+  const state={sloth_mb:saved},before=structuredClone(saved);
+  install(state);
+  assert.equal(state.sloth_mb,saved);
+  assert.deepEqual(state.sloth_mb,before);
+ }
+ const legacy={sloth_mb:null};
+ install(legacy);
+ assert.deepEqual(legacy.sloth_mb.moduleSettings,defaults.moduleSettings);
+ assert.equal(defaults.moduleSettings.nexusOlderSceneMode,"vector");
+});
+
+test("the quick guide opens only on explicit help and reads the active section",()=>{
+ const source=readFileSync(new URL("./index.js",import.meta.url),"utf8");
+ assert.equal(source.match(/await showSlothTutorial\(/g)?.length,1);
+ assert.match(source,/#sloth_mb-sloth-tutorial.*await showSlothTutorial\(popupElement\)/);
+ assert.doesNotMatch(source,/slothTutorialPending/);
+});
+test("companion resolves only ready roles for the explicitly queried branch",()=>{
+ const input={ref,mode:"sloth",chatKey:"branch-key",resolveRole:role=>({state:"ready",name:role+" branch"})};
+ assert.deepEqual(slothBudgetRoleSnapshot(input),{avatar:"a.png",chatKey:"branch-key",nexus:"nexus branch",memory:"memory branch"});
+ assert.equal(slothBudgetRoleSnapshot({...input,disabled:true,resolveRole:()=>assert.fail("disabled queried")}),null);
+ assert.equal(slothBudgetRoleSnapshot({...input,mode:"original",resolveRole:()=>assert.fail("original queried")}),null);
+ assert.deepEqual(slothBudgetRoleSnapshot({...input,resolveRole:role=>({state:role==="nexus"?"shared":"ready",name:role})}),{avatar:"a.png",chatKey:"branch-key",nexus:null,memory:"memory"});
+ assert.equal(slothBudgetRoleSnapshot({...input,resolveRole:()=>({state:"ready",name:"same"})}),null);
+});
+test("onboarding contract has no observer, polling, requests or host events",()=>{
+ const source=readFileSync(new URL("./slothOnboarding.js",import.meta.url),"utf8");
+ assert.doesNotMatch(source,/MutationObserver|setInterval|setTimeout|fetch\(|addEventListener|eventSource/);
+});

@@ -1,0 +1,2612 @@
+// Copyright (C) 2024–2026 Aiko Hanasaki
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { renderPromptBlocks, hasCustomPromptBlockOrder } from './promptBlockOrder.js';
+import { explicitMemoryBooksMode, getMemoryBooksMode } from './memoryBooksMode.js';
+import { getSlothMaxResponseTokens } from './slothOutputBudget.js';
+import { isManagedNexusWorld } from './nexusWorldInfoScope.js';
+import { chat, chat_metadata, getRequestHeaders } from '../../../../script.js';
+import { sha256 } from '../../../../lib.js';
+import { extension_settings } from '../../../extensions.js';
+import { createWorldInfoEntry, loadWorldInfo, world_names, worldInfoCache } from '../../../world-info.js';
+import { toReadableText, compileScene, createSceneRequest } from './chatcompile.js';
+import { captureTrackerSource, matchesTrackerSource, approvedSidePromptPreview,planOriginalTrackerRange,makeQueuedTrackerSource,matchesStoredTrackerSource,trackerTargetProof } from './sidePromptSafety.js';
+import { compileMessageRange } from './messageRange.js';
+import { getCurrentApiInfo, getUIModelSettings, getCurrentMemoryBooksContext, normalizeCompletionSource, resolveEffectiveConnectionFromProfile, clampInt, createStmbInFlightTask, isStmbStopError, getStmbStopEpoch, throwIfStmbStopped } from './utils.js';
+import { appendAdditionalContextSection, applySelectedRegex, assertProviderDidNotTruncate, requestCompletion } from './stmemory.js';
+import { findSetByName, getTemplate, listByTrigger, findTemplateByName, resolveSetItemsForRun } from './sidePromptsManager.js';
+import { stageLorebookEntriesBatch, upsertLorebookEntryByTitle, upsertLorebookEntriesBatch } from './addlore.js';
+import { fetchPreviousSummaries, showMemoryPreviewPopup } from './confirmationPopup.js';
+import { t as __st_t_tag, translate } from '../../../i18n.js';
+import { oai_settings } from '../../../openai.js';
+import { applySidePromptMacros, collectTemplateRuntimeMacros, extractMacroTokens, parseSidePromptCommandInput } from './sidePromptMacros.js';
+import { tr } from './i18nHelpers.js';
+import { validateLorebookRequirement } from './lorebookValidation.js';
+import { getSceneMarkers } from './sceneManager.js';
+import { resolveProfileIndex } from './profileSelection.js';
+import {
+    CONTEXT_NONE_KEY,
+    getContextSetting,
+    resolveContextSettingEntries,
+} from './contextSettingsManager.js';
+import {
+    areStmbJobsEnabled,
+    awaitStmbJobApproval,
+    enqueueStmbJob,
+    getCurrentStmbChatRef,
+    getStmbChatKey,
+    hasActiveStmbTrackerJob,
+    registerStmbJobExecutor,
+    withStmbWriteLane,
+} from './stmbJobs.js';
+import { filterAutomaticSidePromptSetItems, resolveAutomaticSidePromptSet } from './sidePromptSetDefaults.js';
+import {
+    buildSidePromptRegenerationSnapshot,
+    SIDE_PROMPT_REGENERATION_METADATA_KEY,
+} from './memoryRegeneration.js';
+import { buildSidePromptHistoryRequest, resolveSidePromptHistory } from './sidePromptHistory.js';
+import { guardArchivedNexusSidePromptWrite } from './nexusLegacyMigration.js';
+import { parseCompleteSlothObject } from './slothSingleRecovery.js';
+import { buildSlothSideReference, canContinueSlothSideEntry, sameSlothSideOwner, normalizeSlothSideKeywords,
+    SLOTH_DIARY_ID, SLOTH_QUOTES_ID, SLOTH_NO_SIDE_DETAILS } from './slothSidePrompts.js';
+
+
+import { getCurrentNexusRoleResolution, getNexusRoleResolutionForChatRef } from './nexusCharacterRolesRuntime.js';
+import { buildSlothNpcPrompt,listSlothNpcRecords,readSlothNpcChanges,stageSlothNpcChange } from './slothNpcRecords.js';
+
+const MODULE_NAME = 'STMemoryBooks-SidePrompts';
+let hasShownSidePromptRangeTip = false;
+export const STMB_SIDE_PROMPT_TITLE_SUFFIX = ' (STMB SidePrompt)';
+
+function reportSidePromptHistoryConflict(err, name) {
+    if (err?.type !== 'StmbSidePromptHistoryConflict') return false;
+    console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Side prompt history unresolved for "${name}":`, err);
+    toastr.error(translate('Side-prompt history is ambiguous. No changes were saved.', 'sloth_mb_SidePromptHistoryConflict'), 'STMemoryBooks', { preventDuplicates: true });
+    return true;
+}
+
+// Serialize preview popups to avoid overlap; enqueue in order of receipt
+let previewQueue = Promise.resolve();
+function enqueuePreview(task) {
+    previewQueue = previewQueue.then(task).catch(err => {
+        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: preview task failed`, err);
+    });
+    return previewQueue;
+}
+
+/**
+ * Shared lorebook requirement for side prompt execution.
+ * @returns {Promise<{ name: string, data: any }>}
+ */
+async function requireLorebookStrict() {
+    const validation = await validateLorebookRequirement({
+        createContext: 'side-prompt',
+    });
+
+    if (!validation?.valid || !validation?.data || !validation?.name) {
+        if (!validation?.handled && validation?.error) {
+            toastr.error(validation.error, 'STMemoryBooks');
+        }
+        throw new Error(validation?.error || translate('No valid lorebook available.', 'sloth_mb_Error_NoValidLorebookAvailable'));
+    }
+
+    return { name: validation.name, data: validation.data };
+}
+
+function getSidePromptChatLorebookOverrides() {
+    const markers = getSceneMarkers() || {};
+    return markers.sidePromptLorebookOverrides && typeof markers.sidePromptLorebookOverrides === 'object'
+        ? markers.sidePromptLorebookOverrides
+        : {};
+}
+
+function isExistingLorebookName(name) {
+    return !!name && Array.isArray(world_names) && world_names.includes(name);
+}
+
+async function tryLoadOverrideLorebook(lorebookName, source, tpl) {
+    if (!isExistingLorebookName(lorebookName)) {
+        return null;
+    }
+
+    try {
+        const data = await loadWorldInfo(lorebookName);
+        if (data) {
+            return { name: lorebookName, data, source };
+        }
+    } catch (error) {
+        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Failed to load ${source} lorebook override for "${tpl?.name || tpl?.key || 'unknown'}":`, error);
+    }
+
+    return null;
+}
+
+async function resolveMemoryDefaultLorebook(resolveContext = null, source = 'memoryDefault') {
+    if (resolveContext && !resolveContext.memoryLorebookPromise) {
+        resolveContext.memoryLorebookPromise = requireLorebookStrict();
+    }
+
+    const lore = resolveContext
+        ? await resolveContext.memoryLorebookPromise
+        : await requireLorebookStrict();
+    return { ...lore, source };
+}
+
+async function resolveSidePromptLorebook(tpl, resolveContext = null) {
+    const resolveRole = role => resolveContext?.chatRef
+        ? getNexusRoleResolutionForChatRef(role, resolveContext.chatRef)
+        : getCurrentNexusRoleResolution(role);
+    const memoryRole = resolveRole('memory');
+    const nexusRole = resolveRole('nexus');
+    if (resolveContext?.chatRef &&
+        getStmbChatKey(resolveContext.chatRef) !== getStmbChatKey() &&
+        [memoryRole, nexusRole].some(role => !['unassigned', 'no-character'].includes(role.state))) {
+        // Chat-only Side Prompt overrides belong to the open chat. Never read
+        // another chat's overrides while updating the originating character.
+        throw new Error('Return to the original chat before updating Nexus Side Prompts.');
+    }
+    if (['missing', 'detached', 'invalid-override', 'mode-pending'].includes(memoryRole.state) ||
+        ['missing', 'detached', 'invalid-override', 'mode-pending'].includes(nexusRole.state)) {
+        throw new Error('Assigned Nexus / Memory lorebook is missing or detached. Resolve the character bindings before updating side prompts.');
+    }
+    if ((memoryRole.state === 'ready' || nexusRole.state === 'ready') &&
+        (memoryRole.state !== 'ready' || nexusRole.state !== 'ready')) {
+        throw new Error('Set both Nexus and Memory character lorebooks before updating side prompts.');
+    }
+    if (getMemoryBooksMode(extension_settings.sloth_mb, resolveContext?.chatRef || getCurrentStmbChatRef()) === 'sloth' &&
+        (memoryRole.state !== 'ready' || nexusRole.state !== 'ready' || memoryRole.name === nexusRole.name)) {
+        throw new Error('Set both distinct Nexus and Memory character lorebooks before updating side prompts.');
+    }
+    const ensureNotMemory = (lorebook) => {
+        if (lorebook && explicitMemoryBooksMode(extension_settings.sloth_mb, resolveContext?.chatRef || getCurrentStmbChatRef()) === 'original' &&
+            isManagedNexusWorld(extension_settings.sloth_mb, lorebook.name)) {
+            throw new Error(translate('Choose a separate original Memory Book. Existing Sloth lorebooks are protected.', 'sloth_mb_ModeSeparateBook'));
+        }
+        if (memoryRole.state === 'ready' && lorebook?.name === memoryRole.name) {
+            throw new Error('A side prompt cannot be stored in the character Memory Scene book. Select Nexus or another lorebook.');
+        }
+        return lorebook;
+    };
+    const key = String(tpl?.key || '').trim();
+    const chatOverrides = getSidePromptChatLorebookOverrides();
+    if (key && Object.hasOwn(chatOverrides, key)) {
+        const chatOverride = String(chatOverrides[key] || '').trim();
+        if (chatOverride === '__memory__') {
+            if (memoryRole.state === 'ready') {
+                throw new Error('A side prompt cannot be stored in the character Memory Scene book.');
+            }
+            return ensureNotMemory(await resolveMemoryDefaultLorebook(resolveContext, 'chatOverride'));
+        }
+
+        const chatLore = await tryLoadOverrideLorebook(chatOverride, 'chatOverride', tpl);
+        if (chatLore) {
+            return ensureNotMemory(chatLore);
+        }
+    }
+
+    const templateOverride = String(tpl?.settings?.lorebook?.targetLorebookName || '').trim();
+    const templateLore = await tryLoadOverrideLorebook(templateOverride, 'templateOverride', tpl);
+    if (templateLore) {
+        return ensureNotMemory(templateLore);
+    }
+
+    if (nexusRole.state === 'ready') {
+        const assignedNexus = await tryLoadOverrideLorebook(nexusRole.name, 'characterNexusRole', tpl);
+        if (!assignedNexus) throw new Error('Assigned Nexus lorebook could not be loaded.');
+        return assignedNexus;
+    }
+    if (memoryRole.state === 'ready') {
+        throw new Error('Set a Nexus role before saving non-Scene side prompts.');
+    }
+    return ensureNotMemory(await resolveMemoryDefaultLorebook(resolveContext, 'memoryDefault'));
+}
+
+/**
+ * Count non-system (visible) messages between exclusiveStart and inclusiveEnd indices
+ */
+function countVisibleMessagesSince(exclusiveStart, inclusiveEnd) {
+    let count = 0;
+    const start = Math.max(-1, Number.isFinite(exclusiveStart) ? exclusiveStart : -1);
+    const end = Math.max(-1, inclusiveEnd);
+    for (let i = start + 1; i <= end && i < chat.length; i++) {
+        const m = chat[i];
+        if (m && !m.is_system) count++;
+    }
+    return count;
+}
+
+/**
+ * Compile a scene safely for [start, end], optionally unhiding the range first
+ * when the global unhide-before-memory setting is enabled.
+ */
+async function compileRange(start, end) {
+    return compileMessageRange(start, end);
+}
+
+/**
+ * Build a plain prompt by combining template prompt + prior content + compiled scene text
+ */
+function appendSidePromptAdditionalContext(parts, additionalContextEntries = []) {
+    const section = [];
+    appendAdditionalContextSection(section, additionalContextEntries);
+    if (section.length === 0) return;
+
+    parts.push('\n');
+    parts.push(section.join('\n'));
+}
+
+async function resolveSidePromptAdditionalContextEntries(tpl) {
+    const config = tpl?.settings?.additionalContext || {};
+    if (!config?.enabled) {
+        return { entries: [], skipped: [], source: 'none' };
+    }
+
+    const mode = config.mode === 'fixed' ? 'fixed' : 'followChat';
+    let contextSettingKey = '';
+
+    if (mode === 'fixed') {
+        contextSettingKey = String(config.contextSettingKey || '').trim();
+    } else {
+        const markers = getSceneMarkers() || {};
+        contextSettingKey = Object.hasOwn(markers, 'contextSettingKey')
+            ? String(markers.contextSettingKey || '').trim()
+            : '';
+    }
+
+    if (!contextSettingKey || contextSettingKey === CONTEXT_NONE_KEY) {
+        return { entries: [], skipped: [], source: mode === 'fixed' ? 'fixed-none' : 'chat-none' };
+    }
+
+    const setting = await getContextSetting(contextSettingKey);
+    if (!setting) {
+        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Selected side prompt context setting was not found: ${contextSettingKey}`);
+        try {
+            toastr.warning(
+                translate('Selected context setting was not found. Continuing without Additional Context.', 'sloth_mb_ContextSettings_MissingSelectedWarning'),
+                'STMemoryBooks',
+                { preventDuplicates: true },
+            );
+        } catch {}
+        return { entries: [], skipped: [], source: 'missing' };
+    }
+
+    const resolved = await resolveContextSettingEntries(setting);
+    if (resolved.skipped?.length > 0) {
+        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Skipped ${resolved.skipped.length} stale side prompt context setting entr${resolved.skipped.length === 1 ? 'y' : 'ies'}`, resolved.skipped);
+        try {
+            toastr.warning(
+                translate('Some additional context entries could not be loaded and were skipped.', 'sloth_mb_Profile_AlsoIncludeSkipped'),
+                'STMemoryBooks',
+                { preventDuplicates: true },
+            );
+        } catch {}
+    }
+
+    return { ...resolved, source: mode === 'fixed' ? 'fixed' : 'chat' };
+}
+
+function buildPrompt(templatePrompt, priorContent, compiledScene, responseFormat, previousSummaries = [], runtimeMacros = {}, additionalContextEntries = [], savedSceneText = null, additionalReference = "") {
+    const instructions = [applySidePromptMacros(templatePrompt, runtimeMacros)];
+    const reference = additionalReference ? [applySidePromptMacros(additionalReference, runtimeMacros)] : [];
+    const prior = [], previous = [], additional = [], scene = [], format = [];
+    if (priorContent && String(priorContent).trim()) {
+        prior.push(`\n${translate(
+            '=== PRIOR ENTRY ===',
+            'sloth_mb_PromptFrame_SidePriorEntryStart',
+        )}\n`);
+        prior.push(String(priorContent));
+    }
+    if (Array.isArray(previousSummaries) && previousSummaries.length > 0) {
+        previous.push(`\n${translate(
+            '=== PREVIOUS SCENE CONTEXT (DO NOT PROCESS) ===',
+            'sloth_mb_PromptFrame_SidePreviousContextStart',
+        )}\n`);
+        previous.push(`${translate(
+            'These are previous memories for context only. Do NOT include them in your new output.',
+            'sloth_mb_PromptFrame_SidePreviousContextInstruction',
+        )}\n\n`);
+        previousSummaries.forEach((m, i) => {
+            previous.push(`${tr(
+                'sloth_mb_PromptFrame_ContextLabel',
+                'Context {{number}} - {{title}}:',
+                {
+                    number: i + 1,
+                    title: m.title || translate('Memory', 'sloth_mb_Compaction_TypeMemory'),
+                },
+            )}\n`);
+            previous.push(`${m.content || ''}\n`);
+            if (Array.isArray(m.keywords) && m.keywords.length) {
+                previous.push(
+                    `${translate('Keywords', 'sloth_mb_PromptFrame_KeywordsLabel')}: ${m.keywords.join(', ')}\n`,
+                );
+            }
+            previous.push('\n');
+        });
+        previous.push(`${translate(
+            '=== END PREVIOUS SCENE CONTEXT ===',
+            'sloth_mb_PromptFrame_SidePreviousContextEnd',
+        )}\n`);
+    }
+    appendSidePromptAdditionalContext(additional, additionalContextEntries);
+    // Derive scene text from the compiled scene here to keep a single source of truth
+    const sceneText = compiledScene ? toReadableText(compiledScene) : (savedSceneText ?? '');
+    scene.push(`\n${translate(
+        '=== SCENE TEXT ===', 'sloth_mb_PromptFrame_SideSceneTextStart',
+    )}\n`);
+    if (savedSceneText !== null) scene.push('Source is an existing saved event summary. Do not infer any missing dialogue or facts.\n');
+    scene.push(sceneText);
+    if (responseFormat && String(responseFormat).trim()) {
+        format.push(`\n${translate(
+            '=== RESPONSE FORMAT ===',
+            'sloth_mb_PromptFrame_SideResponseFormatStart',
+        )}\n`);
+        format.push(applySidePromptMacros(responseFormat, runtimeMacros).trim());
+    }
+    const finalPrompt = renderPromptBlocks('sidePrompt', extension_settings?.sloth_mb?.moduleSettings?.promptBlockOrders?.sidePrompt, [
+        ['instructions', ...instructions], ['additionalContext', ...reference], ['priorEntry', ...prior],
+        ['previousMemories', ...previous], ['additionalContext', ...additional], ['sceneText', ...scene], ['responseFormat', ...format],
+    ], '');
+
+    // Apply the same explicit outgoing regex selection flow used by memories.
+    try {
+        const useRegex = !!(extension_settings?.sloth_mb?.moduleSettings?.useRegex);
+        const selectedKeys = extension_settings?.sloth_mb?.moduleSettings?.selectedRegexOutgoing;
+        if (useRegex && Array.isArray(selectedKeys) && selectedKeys.length > 0) {
+            return applySelectedRegex(finalPrompt, selectedKeys, { throwOnError: true });
+        }
+    } catch (e) {
+        console.warn('🦥 STMemoryBooks', 'STMemoryBooks: sideprompt outgoing regex application failed', e);
+        throw e;
+    }
+
+    return finalPrompt;
+}
+
+/**
+ * Perform LLM call
+ * - By default uses current ST UI settings
+ * - If overrides are provided, uses the given api/model/temperature
+ */
+async function runLLM(prompt, overrides = null, options = {}) {
+    // Determine connection
+    let api, model, temperature, endpoint, apiKey, connectionProfileId, reverseProxy, useChatCompletionService, chatCompletionPreset;
+
+    if (overrides && (overrides.api || overrides.model)) {
+        api = normalizeCompletionSource(overrides.api || 'openai');
+        model = overrides.model || '';
+        temperature = typeof overrides.temperature === 'number' ? overrides.temperature : 0.7;
+        endpoint = overrides.endpoint || null;
+        apiKey = overrides.apiKey || null;
+        connectionProfileId = overrides.connectionProfileId || null;
+        reverseProxy = !!overrides.reverseProxy;
+        useChatCompletionService = !!overrides.useChatCompletionService && api !== 'full-manual';
+        chatCompletionPreset = useChatCompletionService ? String(overrides.chatCompletionPreset || '').trim() : '';
+        console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: runLLM using overrides api=${api} model=${model} temp=${temperature}`);
+    } else {
+        const apiInfo = getCurrentApiInfo();
+        const modelInfo = getUIModelSettings();
+        api = normalizeCompletionSource(apiInfo.completionSource || apiInfo.api || 'openai');
+        model = modelInfo.model || '';
+        temperature = modelInfo.temperature ?? 0.7;
+        reverseProxy = false;
+        useChatCompletionService = false;
+        chatCompletionPreset = '';
+        console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: runLLM using UI settings api=${api} model=${model} temp=${temperature}`);
+    }
+
+    const extra = (overrides && typeof overrides.extra === 'object' && overrides.extra)
+        ? { ...overrides.extra }
+        : {};
+    const stmbMaxTokensRaw = extension_settings?.sloth_mb?.moduleSettings?.maxTokens;
+    const stmbMaxTokens = Number.parseInt(stmbMaxTokensRaw, 10);
+    if (extra.max_tokens == null && extra.max_completion_tokens == null) {
+        if (Number.isFinite(stmbMaxTokens) && stmbMaxTokens > 0) {
+            extra.max_tokens = stmbMaxTokens;
+        } else if (oai_settings?.openai_max_tokens) {
+            extra.max_tokens = oai_settings.openai_max_tokens;
+        }
+    }
+
+    const { text, full } = await requestCompletion({
+        api,
+        model,
+        prompt,
+        temperature,
+        endpoint,
+        apiKey,
+        connectionProfileId,
+        stConnectionProfileId: overrides?.stConnectionProfileId,
+        extra,
+        reverseProxy,
+        signal: options?.signal || null,
+        singleAttempt:options?.singleAttempt===true,
+        timeoutSeconds:options?.timeoutSeconds,
+        maxResponseTokens:options?.maxResponseTokens,
+        useChatCompletionService,
+        chatCompletionPreset,
+        ...(options?.onRequestMetric?{onRequestMetric:options.onRequestMetric,metricPhase:'side'}:{}),
+    });
+    assertProviderDidNotTruncate(full, text, Number.isSafeInteger(options?.maxResponseTokens)&&options.maxResponseTokens>0);
+    
+    // Apply the same explicit incoming regex selection flow used by memories.
+    try {
+        const useRegex = !!(extension_settings?.sloth_mb?.moduleSettings?.useRegex);
+        const selectedKeys = extension_settings?.sloth_mb?.moduleSettings?.selectedRegexIncoming;
+        if (useRegex && Array.isArray(selectedKeys) && selectedKeys.length > 0) {
+            return applySelectedRegex(text || '', selectedKeys);
+        }
+    } catch (e) {
+        console.warn('🦥 STMemoryBooks', 'STMemoryBooks: sideprompt incoming regex application failed', e);
+    }
+
+    return text || '';
+}
+
+/**
+ * Resolve which connection to use for side prompts, honoring user defaults.
+ * - If a profile is provided with effectiveConnection/connection, use it.
+ * - Otherwise, use the default memory profile from settings:
+ *   - If default is dynamic "Current SillyTavern Settings", mirror current UI settings.
+ *   - Else use the stored connection of that profile.
+ * Fallback to UI settings only if settings are missing/invalid.
+ * @returns {{api: string, model: string, temperature: number, endpoint?: string|null, apiKey?: string|null, connectionProfileId?: string|null, extra?: Record<string,any>|undefined}} The resolved connection object.
+ */
+export function resolveSidePromptConnection(profile = null, options = {}) {
+    if (profile?.stConnectionProfileId) return { stConnectionProfileId: profile.stConnectionProfileId };
+    try {
+        // Highest priority: explicit profile object (e.g., memory generation profile)
+        if (profile && (profile.effectiveConnection || profile.connection)) {
+            const rawConn = profile.effectiveConnection || profile.connection || {};
+            const conn = resolveEffectiveConnectionFromProfile(profile);
+            const { api, model, temperature, endpoint, apiKey, connectionProfileId, reverseProxy } = conn;
+            const extra = rawConn && typeof rawConn.extra === 'object' && rawConn.extra ? rawConn.extra : undefined;
+            const useChatCompletionService = !!profile.useChatCompletionService && api !== 'full-manual';
+            const chatCompletionPreset = useChatCompletionService ? String(profile.chatCompletionPreset || '').trim() : '';
+            console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection using provided profile api=${api} model=${model} temp=${temperature}`);
+            return { api, model, temperature, endpoint, apiKey, connectionProfileId, reverseProxy, extra, useChatCompletionService, chatCompletionPreset };
+        }
+
+        const settings = extension_settings?.sloth_mb;
+        const profiles = settings?.profiles || [];
+        let idxOverride = options && Number.isFinite(options.overrideProfileIndex) ? Number(options.overrideProfileIndex) : null;
+
+        // If a template-specified override index is provided, use it
+        if (idxOverride !== null && profiles.length > 0) {
+            if (idxOverride < 0 || idxOverride >= profiles.length) idxOverride = 0;
+            const over = profiles[idxOverride];
+            if (over?.useDynamicSTSettings || (over?.connection?.api === 'current_st')) {
+                // Dynamic profile: mirror current UI
+                const apiInfo = getCurrentApiInfo();
+                const modelInfo = getUIModelSettings();
+                const api = normalizeCompletionSource(apiInfo.completionSource || apiInfo.api || 'openai');
+                const model = modelInfo.model || '';
+                const temperature = modelInfo.temperature ?? 0.7;
+                const reverseProxy = !!over?.connection?.reverseProxy;
+                const useChatCompletionService = !!over?.useChatCompletionService;
+                const chatCompletionPreset = useChatCompletionService ? String(over?.chatCompletionPreset || '').trim() : '';
+                console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection using UI via template override profile index=${idxOverride} api=${api} model=${model} temp=${temperature}`);
+                return { api, model, temperature, reverseProxy, useChatCompletionService, chatCompletionPreset };
+            } else {
+                const conn = over?.connection || {};
+                const api = normalizeCompletionSource(conn.api || 'openai');
+                const model = conn.model || '';
+                const temperature = typeof conn.temperature === 'number' ? conn.temperature : 0.7;
+                const endpoint = conn.endpoint || null;
+                const apiKey = conn.apiKey || null;
+                const connectionProfileId = conn.connectionProfileId || null;
+                const reverseProxy = !!conn.reverseProxy;
+                const extra = conn && typeof conn.extra === 'object' && conn.extra ? conn.extra : undefined;
+                const useChatCompletionService = !!over?.useChatCompletionService && api !== 'full-manual';
+                const chatCompletionPreset = useChatCompletionService ? String(over?.chatCompletionPreset || '').trim() : '';
+                console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection using template override profile index=${idxOverride} api=${api} model=${model} temp=${temperature}`);
+                return { api, model, temperature, endpoint, apiKey, connectionProfileId, reverseProxy, extra, useChatCompletionService, chatCompletionPreset };
+            }
+        }
+
+        // Otherwise: use STMB default profile (may be dynamic)
+        let idx = resolveProfileIndex(settings, getSceneMarkers());
+        if (!Array.isArray(profiles) || profiles.length === 0) {
+            // No profiles available: mirror UI
+            const apiInfo = getCurrentApiInfo();
+            const modelInfo = getUIModelSettings();
+            const api = normalizeCompletionSource(apiInfo.completionSource || apiInfo.api || 'openai');
+            const model = modelInfo.model || '';
+            const temperature = modelInfo.temperature ?? 0.7;
+            console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection fallback to UI (no profiles) api=${api} model=${model} temp=${temperature}`);
+            return { api, model, temperature, reverseProxy: false };
+        }
+        if (!Number.isFinite(idx) || idx < 0 || idx >= profiles.length) idx = 0;
+
+        const def = profiles[idx];
+        if (def?.useDynamicSTSettings || (def?.connection?.api === 'current_st')) {
+            // Default memory profile is "Current SillyTavern Settings" => use UI
+            const apiInfo = getCurrentApiInfo();
+            const modelInfo = getUIModelSettings();
+            const api = normalizeCompletionSource(apiInfo.completionSource || apiInfo.api || 'openai');
+            const model = modelInfo.model || '';
+            const temperature = modelInfo.temperature ?? 0.7;
+            const reverseProxy = !!def?.connection?.reverseProxy;
+            const useChatCompletionService = !!def?.useChatCompletionService;
+            const chatCompletionPreset = useChatCompletionService ? String(def?.chatCompletionPreset || '').trim() : '';
+            console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection using UI via dynamic default profile api=${api} model=${model} temp=${temperature}`);
+            return { api, model, temperature, reverseProxy, useChatCompletionService, chatCompletionPreset };
+        } else {
+            const conn = def?.connection || {};
+            const api = normalizeCompletionSource(conn.api || 'openai');
+            const model = conn.model || '';
+            const temperature = typeof conn.temperature === 'number' ? conn.temperature : 0.7;
+            const endpoint = conn.endpoint || null;
+            const apiKey = conn.apiKey || null;
+            const connectionProfileId = conn.connectionProfileId || null;
+            const reverseProxy = !!conn.reverseProxy;
+            const extra = conn && typeof conn.extra === 'object' && conn.extra ? conn.extra : undefined;
+            const useChatCompletionService = !!def?.useChatCompletionService && api !== 'full-manual';
+            const chatCompletionPreset = useChatCompletionService ? String(def?.chatCompletionPreset || '').trim() : '';
+            console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection using default profile api=${api} model=${model} temp=${temperature}`);
+            return { api, model, temperature, endpoint, apiKey, connectionProfileId, reverseProxy, extra, useChatCompletionService, chatCompletionPreset };
+        }
+    } catch (err) {
+        // Ultimate fallback: UI
+        const apiInfo = getCurrentApiInfo();
+        const modelInfo = getUIModelSettings();
+        const api = normalizeCompletionSource(apiInfo.completionSource || apiInfo.api || 'openai');
+        const model = modelInfo.model || '';
+        const temperature = modelInfo.temperature ?? 0.7;
+        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: resolveSidePromptConnection error; falling back to UI`, err);
+        return { api, model, temperature, reverseProxy: false };
+    }
+}
+
+/**
+ * Lorebook settings helpers for side prompts
+ */
+function toNumberOr(value, fallback) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Read effective lorebook settings from a template, with safe defaults.
+ * constVectMode: 'link' (vectorized, default) | 'green' (normal) | 'blue' (constant)
+ * orderMode: 'auto' | 'manual' (if manual, orderValue is used)
+ */
+function getEffectiveLorebookSettingsForTemplate(tpl) {
+    const lb = (tpl && tpl.settings && tpl.settings.lorebook) || {};
+    return {
+        constVectMode: lb.constVectMode || 'link',
+        position: toNumberOr(lb.position, 0),
+        orderMode: lb.orderMode === 'manual' ? 'manual' : 'auto',
+        orderValue: toNumberOr(lb.orderValue, 100),
+        preventRecursion: lb.preventRecursion !== false,
+        delayUntilRecursion: !!lb.delayUntilRecursion,
+        ignoreBudget: !!lb.ignoreBudget,
+        outletName: String(lb.outletName || ''),
+        entryKeywords: String(lb.entryKeywords || ''),
+        targetLorebookName: String(lb.targetLorebookName || ''),
+    };
+}
+
+/**
+ * Build defaults (for create-time) and entryOverrides (for create+update) for upsert calls
+ */
+function resolveLorebookEntryKeywords(lbs, runtimeMacros = {}) {
+    const rawTemplate = String(lbs?.entryKeywords || '').trim();
+    if (!rawTemplate) {
+        return [];
+    }
+
+    const resolved = applySidePromptMacros(rawTemplate, runtimeMacros);
+    const keywords = [];
+    const seen = new Set();
+
+    for (const part of resolved.split(/[\n,]+/)) {
+        const token = String(part || '').trim();
+        if (!token) continue;
+        if (extractMacroTokens(token).length > 0) continue;
+        const normalized = token.toLowerCase();
+        if (seen.has(normalized)) continue;
+        seen.add(normalized);
+        keywords.push(token);
+    }
+
+    return keywords;
+}
+
+function makeUpsertParamsFromLorebook(lbs, runtimeMacros = {}) {
+    const defaults = {
+        vectorized: lbs.constVectMode === 'link',
+        selective: true,
+        order: lbs.orderMode === 'manual' ? toNumberOr(lbs.orderValue, 100) : 100,
+        position: toNumberOr(lbs.position, 0),
+    };
+    const entryOverrides = {
+        constant: lbs.constVectMode === 'blue',
+        vectorized: lbs.constVectMode === 'link',
+        preventRecursion: !!lbs.preventRecursion,
+        delayUntilRecursion: !!lbs.delayUntilRecursion,
+        ignoreBudget: !!lbs.ignoreBudget,
+    };
+    if (lbs.orderMode === 'manual') {
+        entryOverrides.order = toNumberOr(lbs.orderValue, 100);
+    }
+    if (Number(lbs.position) === 7 && lbs.outletName) {
+        entryOverrides.outletName = String(lbs.outletName);
+    }
+    const keywords = resolveLorebookEntryKeywords(lbs, runtimeMacros);
+    if (keywords.length > 0) {
+        entryOverrides.key = keywords;
+    }
+    return { defaults, entryOverrides };
+}
+
+function getSidePromptTitleSuffix() {
+    return STMB_SIDE_PROMPT_TITLE_SUFFIX;
+}
+
+export function isSidePromptEntryTitle(title) {
+    if (typeof title !== 'string') return false;
+    const clean = title.trimEnd();
+    return clean.endsWith(STMB_SIDE_PROMPT_TITLE_SUFFIX)
+        || clean.endsWith(' (STMB Plotpoints)')
+        || clean.endsWith(' (STMB Scoreboard)')
+        || clean.endsWith(' (STMB Tracker)');
+}
+
+function getResolvedSidePromptTitleBase(tpl, runtimeMacros = {}) {
+    const overrideRaw = String(tpl?.settings?.lorebook?.entryTitleOverride || '').trim();
+    const fallbackBase = String(tpl?.name || '').trim() || 'Side Prompt';
+    if (!overrideRaw) {
+        return fallbackBase;
+    }
+
+    const resolved = applySidePromptMacros(overrideRaw, runtimeMacros).trim();
+    return resolved || fallbackBase;
+}
+
+function getUnifiedSidePromptTitle(tpl, runtimeMacros = {}) {
+    const baseTitle = getResolvedSidePromptTitleBase(tpl, runtimeMacros);
+    const suffix = getSidePromptTitleSuffix();
+    return baseTitle.endsWith(suffix) ? baseTitle : `${baseTitle}${suffix}`;
+}
+
+function getSidePromptHistory(tpl, runtimeMacros = {}, fallbackKinds = [], chatRef = getCurrentStmbChatRef()) {
+    const titleBase = getResolvedSidePromptTitleBase(tpl, runtimeMacros);
+    const chatId = String(chatRef?.chatId || chatRef?.fileName || '').trim();
+    const sceneContext = {
+        chatRef: { ...chatRef, chatId },
+        chatId,
+        groupId: String(chatRef?.groupId || ''),
+    };
+    return buildSidePromptHistoryRequest(tpl, extension_settings?.sloth_mb, sceneContext, titleBase,
+        getSidePromptLookupTitles(tpl, runtimeMacros, fallbackKinds));
+}
+
+function getSidePromptLookupTitles(tpl, runtimeMacros = {}, fallbackKinds = []) {
+    const titles = [getUnifiedSidePromptTitle(tpl, runtimeMacros)];
+    const hasTitleOverride = !!String(tpl?.settings?.lorebook?.entryTitleOverride || '').trim();
+    if (!hasTitleOverride) {
+        for (const kind of fallbackKinds) {
+            if (kind === 'plotpoints') {
+                titles.push(`${tpl.name} (STMB Plotpoints)`);
+            } else if (kind === 'scoreboard') {
+                titles.push(`${tpl.name} (STMB Scoreboard)`);
+            } else if (kind === 'tracker') {
+                titles.push(`${tpl.name} (STMB Tracker)`);
+            }
+        }
+    }
+    return titles;
+}
+
+function getHighestProcessedMessageBaseline() {
+    const value=getSceneMarkers()?.highestMemoryProcessed;
+    const highestProcessed=value==null||value===''?NaN:Number(value);
+    return Number.isSafeInteger(highestProcessed)?highestProcessed:-1;
+}
+
+function getSidePromptLastMessageId(tpl, existingEntry) {
+    const value = existingEntry?.[`STMB_sp_${tpl.key}_lastMsgId`] ??
+        existingEntry?.STMB_score_lastMsgId ?? existingEntry?.STMB_tracker_lastMsgId;
+    const storedLastMsgId = value == null || value === '' ? NaN : Number(value);
+    if (Number.isSafeInteger(storedLastMsgId)) {
+        return storedLastMsgId;
+    }
+
+    return getHighestProcessedMessageBaseline();
+}
+
+/** Serialize direct side-prompt writes and resolve entries from the latest lorebook state. */
+async function withFreshSidePromptLorebook(lorebookName, task, loader=loadWorldInfo) {
+    return withStmbWriteLane({ type: 'lorebook', name: lorebookName }, async () => {
+        const fresh = await loader(lorebookName);
+        if (!fresh?.entries) throw new Error(`Lorebook "${lorebookName}" could not be loaded.`);
+        return task(fresh);
+    });
+}
+
+async function prepareSidePromptRun({
+    tpl,
+    loreData,
+    compiledScene,
+    defaultOverrides = null,
+    fallbackKinds = [],
+    runtimeMacros = {},
+    priorContentOverride = undefined,
+    savedSceneText = null,
+}) {
+    const unifiedTitle = getUnifiedSidePromptTitle(tpl, runtimeMacros);
+    const sidePromptHistory = getSidePromptHistory(tpl, runtimeMacros, fallbackKinds);
+    const existing = priorContentOverride === undefined
+        ? resolveSidePromptHistory(loreData, sidePromptHistory).latest
+        : null;
+    const prior = priorContentOverride === undefined
+        ? existing?.content || ''
+        : String(priorContentOverride || '');
+
+    let prevSummaries = [];
+    const pmCountRaw = Number(tpl?.settings?.previousMemoriesCount ?? 0);
+    const pmCount = Math.max(0, Math.min(7, pmCountRaw));
+    if (pmCount > 0) {
+        try {
+            const res = await fetchPreviousSummaries(pmCount, extension_settings, chat_metadata);
+            prevSummaries = res?.summaries || [];
+        } catch {}
+    }
+
+    const additionalContext = await resolveSidePromptAdditionalContextEntries(tpl);
+    const finalPrompt = buildPrompt(tpl.prompt, prior, compiledScene, tpl.responseFormat, prevSummaries, runtimeMacros, additionalContext.entries, savedSceneText);
+    const idx = Number(tpl?.settings?.overrideProfileIndex);
+    const useOverride = !!tpl?.settings?.overrideProfileEnabled && Number.isFinite(idx);
+    const conn = useOverride
+        ? resolveSidePromptConnection(null, { overrideProfileIndex: idx })
+        : (defaultOverrides || resolveSidePromptConnection(null));
+
+    return { unifiedTitle, sidePromptHistory, existing, prior, finalPrompt, conn };
+}
+
+function getSidePromptRegenerationMetadata(tpl, priorContent, priorEntry, writtenEntry, compiledScene, runtimeMacros = {}) {
+    return {
+        [SIDE_PROMPT_REGENERATION_METADATA_KEY]: buildSidePromptRegenerationSnapshot({
+            templateKey: tpl?.key,
+            priorContent,
+            priorEntry,
+            writtenEntry,
+            compiledScene,
+            runtimeMacros,
+        }),
+    };
+}
+
+function createSidePromptRegenerationMetadataFactory(tpl, priorContent, compiledScene, runtimeMacros = {}) {
+    return ({ entry, priorEntry }) => getSidePromptRegenerationMetadata(
+        tpl,
+        priorContent,
+        priorEntry,
+        entry,
+        compiledScene,
+        runtimeMacros,
+    );
+}
+
+/**
+ * Resolve a persisted side-prompt run into queue-safe generation inputs.
+ */
+export async function prepareSidePromptRegenerationRun({ snapshot, compiledScene } = {}) {
+    const tpl = await getTemplate(snapshot?.templateKey);
+    if (!tpl) {
+        const error = new Error('The side-prompt template used for this run no longer exists.');
+        error.code = 'STMB_SIDE_PROMPT_TEMPLATE_MISSING';
+        throw error;
+    }
+    const prepared = await prepareSidePromptRun({
+        tpl,
+        loreData: null,
+        compiledScene,
+        runtimeMacros: snapshot.runtimeMacros,
+        priorContentOverride: snapshot.priorContent,
+    });
+    return {
+        finalPrompt: prepared.finalPrompt,
+        conn: prepared.conn,
+        template: tpl,
+    };
+}
+
+/**
+ * Regenerate a persisted side-prompt run with the current template and settings.
+ */
+export async function generateSidePromptFromSnapshot({ snapshot, compiledScene, preparedRun = null, signal = null } = {}) {
+    const prepared = preparedRun || await prepareSidePromptRegenerationRun({ snapshot, compiledScene });
+    const content = await runLLM(prepared.finalPrompt, prepared.conn, { signal });
+    if (!content || !String(content).trim()) {
+        const error = new Error('The regenerated side prompt was blank.');
+        error.code = 'STMB_SIDE_PROMPT_REGENERATION_BLANK';
+        throw error;
+    }
+    return { content: String(content).trim(), template: prepared.template };
+}
+
+async function runSidePromptAttempt({ taskLabel, finalPrompt, conn, runEpoch, onRequestMetric=null, signal=null, singleAttempt=false, timeoutSeconds=0, maxResponseTokens=null }) {
+    throwIfStmbStopped(runEpoch);
+    const task = createStmbInFlightTask(taskLabel);
+    try {
+        signal?.throwIfAborted();
+        const combined=signal?AbortSignal.any([task.signal,signal]):task.signal;
+        const text = await runLLM(finalPrompt, conn, { signal: combined, onRequestMetric, singleAttempt, timeoutSeconds, maxResponseTokens });
+        signal?.throwIfAborted();
+        task.throwIfStopped();
+        return text;
+    } finally {
+        task.finish();
+    }
+}
+
+function ensureSidePromptTextNotBlank(text, tpl, trigger) {
+    if (String(text ?? '').trim()) return true;
+
+    const name = String(tpl?.name || 'Unknown');
+    console.error('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt returned blank content; skipping save`, {
+        trigger,
+        name,
+        key: tpl?.key || null,
+    });
+    toastr.error(
+        tr(
+            'sloth_mb_Toast_SidePromptBlankNotSaved',
+            'SidePrompt "{{name}}" returned blank content. No changes were saved.',
+            { name },
+        ),
+        'STMemoryBooks',
+    );
+    return false;
+}
+
+function buildSidePromptPreviewSceneData(compiledScene) {
+    return {
+        sceneStart: compiledScene?.metadata?.sceneStart ?? 0,
+        sceneEnd: compiledScene?.metadata?.sceneEnd ?? 0,
+        messageCount: compiledScene?.metadata?.messageCount ?? (compiledScene?.messages?.length ?? 0),
+    };
+}
+
+async function resolveSidePromptPreview({
+    tpl,
+    initialText,
+    finalPrompt,
+    conn,
+    compiledScene,
+    runEpoch,
+    queuePreview = false,
+    retryTaskLabel,
+    unifiedTitle = null,
+    assertSource = () => {},
+}) {
+    let textToSave = initialText;
+    assertSource();
+    const settings = extension_settings?.sloth_mb;
+    if (!settings?.moduleSettings?.showMemoryPreviews) {
+        return { approved: true, text: textToSave };
+    }
+
+    const sceneDataForPreview = buildSidePromptPreviewSceneData(compiledScene);
+    const profileSettingsForPreview = { name: 'SidePrompt' };
+
+    while (true) {
+        let previewResult;
+        const memoryResult = {
+            extractedTitle: unifiedTitle || getUnifiedSidePromptTitle(tpl),
+            content: textToSave,
+            suggestedKeys: [],
+        };
+
+        if (queuePreview) {
+            await enqueuePreview(async () => {
+                assertSource();
+                previewResult = await showMemoryPreviewPopup(memoryResult, sceneDataForPreview, profileSettingsForPreview, { lockTitle: true });
+            });
+        } else {
+            previewResult = await showMemoryPreviewPopup(memoryResult, sceneDataForPreview, profileSettingsForPreview, { lockTitle: true });
+        }
+
+        assertSource();
+        if (previewResult?.action === 'cancel') {
+            return { approved: false, text: textToSave };
+        }
+
+        if (previewResult?.action === 'retry') {
+            textToSave = await runSidePromptAttempt({
+                taskLabel: retryTaskLabel,
+                finalPrompt,
+                conn,
+                runEpoch,
+            });
+            continue;
+        }
+
+        if (!approvedSidePromptPreview(previewResult)) {
+            throw new Error(tr('sloth_mb_SidePromptPreviewNotApproved', 'Side prompt preview could not be approved. Nothing was saved.'));
+        }
+        return { approved: true, text: previewResult.memoryData.content };
+    }
+}
+
+function reportUnapprovedSidePromptPreview(error) {
+    console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Preview failed; no save`, error);
+    toastr.error(tr('sloth_mb_SidePromptPreviewNotApproved', 'Side prompt preview could not be approved. Nothing was saved.'), 'STMemoryBooks');
+}
+
+function logSkippedSetItems(skipped = [], context = 'set') {
+    for (const item of skipped || []) {
+        if (item.reason === 'missing-set') {
+            console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Side prompt set not found: ${item.setKey || 'unknown'}`);
+        } else if (item.reason === 'missing-template') {
+            console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Side prompt set item skipped because template is missing:`, item.item);
+        } else if (item.reason === 'missing-macros') {
+            console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Side prompt set item skipped because macros are unresolved:`, {
+                context,
+                name: item.tpl?.name || item.item?.promptKey || 'unknown',
+                missing: item.missingRuntimeMacros,
+            });
+        }
+    }
+}
+
+function getAutomaticSetSkippedItems(skipped = [], trigger) {
+    return (skipped || []).filter((item) => (
+        item.reason === 'missing-set'
+        || item.reason === 'missing-template'
+        || filterAutomaticSidePromptSetItems([item], trigger).length > 0
+    ));
+}
+
+function buildSidePromptJob({ tpl, lore, compiledScene, prepared, runtimeMacros = {}, trigger = 'manual', setMeta = null, chatRef: providedChatRef = null, chatKey: providedChatKey = null, parentJobId = '', parentJobOrder = null,trackerSource=null }) {
+    const lbs = getEffectiveLorebookSettingsForTemplate(tpl);
+    const { defaults, entryOverrides } = makeUpsertParamsFromLorebook(lbs, runtimeMacros);
+    const chatRef = providedChatRef || getCurrentStmbChatRef();
+    return {
+        type: 'sidePrompt',
+        title: tpl?.name || 'Side Prompt',
+        detail: compiledScene?.metadata ? `Messages ${compiledScene.metadata.sceneStart}-${compiledScene.metadata.sceneEnd}` : '',
+        chatRef,
+        chatKey: providedChatKey || getStmbChatKey(chatRef),
+        parentJobId,
+        parentJobOrder,
+        lorebookName: lore?.name || '',
+        range: compiledScene?.metadata ? {
+            sceneStart: compiledScene.metadata.sceneStart,
+            sceneEnd: compiledScene.metadata.sceneEnd,
+        } : null,
+        payload: {
+            trigger,
+            tpl: structuredClone(tpl),
+            lorebookName: lore?.name || '',
+            compiledScene: structuredClone(compiledScene),
+            finalPrompt: prepared.finalPrompt,
+            priorContent: prepared.prior,
+            conn: structuredClone(prepared.conn),
+            unifiedTitle: prepared.unifiedTitle,
+            sidePromptHistory: structuredClone(prepared.sidePromptHistory),
+            runtimeMacros: structuredClone(runtimeMacros || {}),
+            defaults,
+            entryOverrides,
+            setMeta: setMeta ? structuredClone(setMeta) : null,
+            ...(trackerSource?{trackerSource}:{}),
+        },
+    };
+}
+
+function buildSidePromptBatchJob({ items, compiledScene, trigger = 'onAfterMemory', chatRef: providedChatRef = null, chatKey: providedChatKey = null }) {
+    const chatRef = providedChatRef || getCurrentStmbChatRef();
+    const safeItems = (Array.isArray(items) ? items : []).map(item => ({
+        tpl: structuredClone(item.tpl),
+        lorebookName: item.lore?.name || '',
+        finalPrompt: item.prepared.finalPrompt,
+        priorContent: item.prepared.prior,
+        conn: structuredClone(item.prepared.conn),
+        unifiedTitle: item.prepared.unifiedTitle,
+        sidePromptHistory: structuredClone(item.prepared.sidePromptHistory),
+        runtimeMacros: structuredClone(item.runtimeMacros || {}),
+        defaults: item.defaults,
+        entryOverrides: item.entryOverrides,
+        displayName: item.displayName || item.tpl?.name || 'Side Prompt',
+        setMeta: item.setMeta ? structuredClone(item.setMeta) : null,
+    }));
+    const lorebookNames = [...new Set(safeItems.map(item => item.lorebookName).filter(Boolean))];
+    return {
+        type: 'sidePromptBatch',
+        title: safeItems.length === 1
+            ? (safeItems[0]?.displayName || 'Side Prompt')
+            : `Side Prompts (${safeItems.length})`,
+        detail: compiledScene?.metadata ? `Messages ${compiledScene.metadata.sceneStart}-${compiledScene.metadata.sceneEnd}` : '',
+        chatRef,
+        chatKey: providedChatKey || getStmbChatKey(chatRef),
+        lorebookName: lorebookNames.length === 1 ? lorebookNames[0] : '',
+        range: compiledScene?.metadata ? {
+            sceneStart: compiledScene.metadata.sceneStart,
+            sceneEnd: compiledScene.metadata.sceneEnd,
+        } : null,
+        payload: {
+            trigger,
+            compiledScene: structuredClone(compiledScene),
+            items: safeItems,
+        },
+    };
+}
+
+function trackerSourceConflict(){
+    return Object.assign(new Error(tr('sloth_mb_TrackerSourceChanged','The tracker source chat or messages changed. Nothing was saved.')),{code:'STMB_TRACKER_SOURCE_CHANGED'});
+}
+function trackerTargetConflict(){
+    return Object.assign(new Error(tr('sloth_mb_TrackerTargetChanged','The tracker destination or previous record changed. Nothing was saved.')),{code:'STMB_TRACKER_TARGET_CHANGED'});
+}
+async function verifyStoredTrackerSource(source,ref,signal){
+    if(!source||source.key!==getStmbChatKey(ref)||getMemoryBooksMode(extension_settings.sloth_mb,ref)!=='original')throw trackerSourceConflict();
+    const checkLive=()=>{
+        if(getStmbChatKey()===source.key&&!matchesStoredTrackerSource(source,source.key,chat_metadata,chat,sha256))throw trackerSourceConflict();
+    };
+    checkLive();
+    const group=ref.type==='group';
+    if(!group&&ref.type!=='character')throw trackerSourceConflict();
+    const response=await fetch(group?'/api/chats/group/get':'/api/chats/get',{
+        method:'POST',headers:getRequestHeaders(),cache:'no-store',signal,
+        body:JSON.stringify(group?{id:ref.chatId||ref.fileName,with_metadata:true}:
+            {ch_name:ref.characterName||'',file_name:ref.fileName,avatar_url:ref.avatarUrl}),
+    });
+    if(!response.ok)throw trackerSourceConflict();
+    const stored=await response.json();
+    if(!Array.isArray(stored)||!matchesStoredTrackerSource(source,source.key,stored[0]?.chat_metadata,stored.slice(1),sha256))throw trackerSourceConflict();
+    checkLive();
+}
+async function loadTrackerLorebook(name,signal){
+    if(!isExistingLorebookName(name)||isManagedNexusWorld(extension_settings.sloth_mb,name))throw trackerTargetConflict();
+    const response=await fetch('/api/worldinfo/get',{method:'POST',headers:getRequestHeaders(),cache:'no-store',
+        body:JSON.stringify({name}),signal});
+    if(!response.ok)throw trackerTargetConflict();
+    const fresh=await response.json(),cached=worldInfoCache.get(name);
+    if(!fresh?.entries||(cached&&trackerTargetProof(cached,sha256)!==trackerTargetProof(fresh,sha256)))throw trackerTargetConflict();
+    return fresh;
+}
+function verifyTrackerTarget(book,history,source){
+    if(trackerTargetProof(resolveSidePromptHistory(book,history).latest,sha256)!==source.priorProof)throw trackerTargetConflict();
+}
+function requireAcceptedSidePromptApproval(approval){
+    if(approval?.decision==='accept')return;
+    if(approval?.decision==='retry')throw new Error(tr('sloth_mb_QueuedSidePromptRetry','Retry requested. Run the job again to generate another response.'));
+    if(approval?.error)console.warn('Side Prompt approval failed',approval.error);
+    throw new Error(tr('sloth_mb_SidePromptPreviewNotApproved','Side prompt preview could not be approved. Nothing was saved.'));
+}
+
+async function executeQueuedSidePromptJob(job, context) {
+    const payload = job?.payload || {};
+    const tpl = payload.tpl;
+    const lorebookName = String(payload.lorebookName || job.lorebookName || '').trim();
+    if (!tpl || !payload.finalPrompt || !payload.conn || !payload.unifiedTitle || !lorebookName) {
+        throw new Error('Side prompt job snapshot is incomplete.');
+    }
+    const tracker=payload.trigger==='onInterval';
+    const source=payload.trackerSource;
+    const verifySource=async()=>{
+        context.throwIfCancelled();
+        if(tracker)await verifyStoredTrackerSource(source,job.chatRef,context.signal);
+        context.throwIfCancelled();
+    };
+    await verifySource();
+    if(tracker)verifyTrackerTarget(await loadTrackerLorebook(lorebookName,context.signal),payload.sidePromptHistory,source);
+    await verifySource();
+    context.setState('generating', { detail: tpl.name || 'Side Prompt' });
+    let text = await runLLM(payload.finalPrompt, payload.conn, { signal: context.signal });
+    context.throwIfCancelled();
+    if (!ensureSidePromptTextNotBlank(text, tpl, payload.trigger || 'queued')) {
+        throw new Error('Blank side prompt response');
+    }
+    await verifySource();
+    if (extension_settings?.sloth_mb?.moduleSettings?.showMemoryPreviews) {
+        const approval = await awaitStmbJobApproval(
+            context,
+            {
+                kind: 'sidePromptApproval',
+                title: tpl.name || 'Side Prompt',
+                detail: job.detail || '',
+                open: async () => {
+                    await verifySource();
+                    let result;
+                    await enqueuePreview(async () => {
+                        result = await showMemoryPreviewPopup(
+                            { extractedTitle: payload.unifiedTitle, content: text, suggestedKeys: [] },
+                            {
+                                sceneStart: payload.compiledScene?.metadata?.sceneStart ?? 0,
+                                sceneEnd: payload.compiledScene?.metadata?.sceneEnd ?? 0,
+                                messageCount: payload.compiledScene?.metadata?.messageCount ?? payload.compiledScene?.messages?.length ?? 0,
+                            },
+                            { name: 'SidePrompt' },
+                            { lockTitle: true },
+                        );
+                    });
+                    if (result?.action === 'cancel') return { decision: 'cancel' };
+                    if (result?.action === 'retry') return { decision: 'retry' };
+                    if (approvedSidePromptPreview(result)) return { decision: 'accept', editedText: result.memoryData.content };
+                    return { decision: 'cancel' };
+                },
+            },
+            { detail: job.detail },
+        );
+        if (approval?.decision === 'cancel') {
+            context.patch({ state: 'canceled', detail: 'Canceled in approval' });
+            return;
+        }
+        requireAcceptedSidePromptApproval(approval);
+        if (typeof approval?.editedText === 'string') {
+            text = approval.editedText;
+        }
+    }
+    if(!ensureSidePromptTextNotBlank(text,tpl,payload.trigger||'queued'))throw new Error(tr('sloth_mb_SidePromptPreviewNotApproved','Side prompt preview could not be approved. Nothing was saved.'));
+    await verifySource();
+    context.setState('saving', { detail: lorebookName });
+    await withStmbWriteLane({ type: 'lorebook', name: lorebookName }, async () => {
+        await verifySource();
+        const fresh = tracker?await loadTrackerLorebook(lorebookName,context.signal):await loadWorldInfo(lorebookName);
+        if (!fresh?.entries) {
+            throw new Error(`Lorebook "${lorebookName}" could not be loaded.`);
+        }
+        if(tracker)verifyTrackerTarget(fresh,payload.sidePromptHistory,source);
+        await verifySource();
+        if(tracker&&isManagedNexusWorld(extension_settings.sloth_mb,lorebookName))throw trackerTargetConflict();
+        await upsertLorebookEntryByTitle(
+            lorebookName,
+            fresh,
+            payload.unifiedTitle,
+            text,
+            {
+                defaults: payload.defaults,
+                entryOverrides: payload.entryOverrides,
+                sidePromptHistory: payload.sidePromptHistory,
+                metadataUpdates: {
+                    [`STMB_sp_${tpl.key}_lastMsgId`]: payload.compiledScene?.metadata?.sceneEnd ?? null,
+                    [`STMB_sp_${tpl.key}_lastRunAt`]: new Date().toISOString(),
+                    STMB_tracker_lastMsgId: payload.compiledScene?.metadata?.sceneEnd ?? null,
+                    STMB_tracker_lastRunAt: new Date().toISOString(),
+                },
+                metadataFactory: createSidePromptRegenerationMetadataFactory(
+                    tpl,
+                    payload.priorContent,
+                    payload.compiledScene,
+                    payload.runtimeMacros,
+                ),
+                refreshEditor: getStmbChatKey(job.chatRef) === getStmbChatKey()
+                    && extension_settings?.sloth_mb?.moduleSettings?.refreshEditor !== false,
+            },
+        );
+    });
+    context.setResult({ lorebookName, title: payload.unifiedTitle });
+}
+
+async function executeQueuedSidePromptBatchJob(job, context) {
+    const payload = job?.payload || {};
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const compiledScene = payload.compiledScene;
+    if (!compiledScene || items.length === 0) {
+        throw new Error('Side prompt batch job snapshot is incomplete.');
+    }
+
+    context.setState('generating', {
+        detail: items.length === 1 ? '1 side prompt' : `${items.length} side prompts`,
+    });
+
+    let completionOrder = 0;
+    const generationResults = await Promise.all(items.map(async (item) => {
+        const tpl = item.tpl;
+        try {
+            if (!tpl || !item.finalPrompt || !item.conn || !item.unifiedTitle || !item.lorebookName) {
+                throw new Error('Side prompt batch item snapshot is incomplete.');
+            }
+            const text = await runLLM(item.finalPrompt, item.conn, { signal: context.signal });
+            context.throwIfCancelled();
+            return {
+                ok: true,
+                item,
+                tpl,
+                text,
+                completedOrder: completionOrder++,
+            };
+        } catch (error) {
+            if (context.isCancelled?.()) {
+                throw error;
+            }
+            return {
+                ok: false,
+                item,
+                tpl,
+                error,
+                completedOrder: completionOrder++,
+            };
+        }
+    }));
+
+    generationResults.sort((left, right) => left.completedOrder - right.completedOrder);
+
+    const results = [];
+    const itemsByLorebook = new Map();
+
+    for (const result of generationResults) {
+        const name = result.item?.displayName || result.tpl?.name || 'unknown';
+        if (!result.ok) {
+            console.error('🦥 STMemoryBooks', `${MODULE_NAME}: queued batch LLM failed for "${name}":`, result.error);
+            results.push({ name, ok: false, error: result.error });
+            continue;
+        }
+
+        const { item, tpl } = result;
+        let textToSave = result.text;
+        if (!ensureSidePromptTextNotBlank(textToSave, tpl, payload.trigger || 'queued-batch')) {
+            results.push({ name, ok: false, error: new Error('Blank side prompt response') });
+            continue;
+        }
+
+        if (extension_settings?.sloth_mb?.moduleSettings?.showMemoryPreviews) {
+            const approval = await awaitStmbJobApproval(
+                context,
+                {
+                    kind: 'sidePromptApproval',
+                    title: tpl.name || 'Side Prompt',
+                    detail: job.detail || '',
+                    open: async () => {
+                        const previewResult = await showMemoryPreviewPopup(
+                            { extractedTitle: item.unifiedTitle, content: textToSave, suggestedKeys: [] },
+                            {
+                                sceneStart: compiledScene?.metadata?.sceneStart ?? 0,
+                                sceneEnd: compiledScene?.metadata?.sceneEnd ?? 0,
+                                messageCount: compiledScene?.metadata?.messageCount ?? compiledScene?.messages?.length ?? 0,
+                            },
+                            { name: 'SidePrompt' },
+                            { lockTitle: true },
+                        );
+                        if (previewResult?.action === 'cancel') return { decision: 'cancel' };
+                        if (previewResult?.action === 'retry') return { decision: 'retry' };
+                        if (approvedSidePromptPreview(previewResult)) return { decision: 'accept', editedText: previewResult.memoryData.content };
+                        return { decision: 'cancel' };
+                    },
+                },
+                { detail: name },
+            );
+            if (approval?.decision === 'cancel') {
+                results.push({ name, ok: false, error: new Error('User canceled in preview') });
+                continue;
+            }
+            try{requireAcceptedSidePromptApproval(approval);}
+            catch(error){results.push({name,ok:false,error});continue;}
+            if (typeof approval?.editedText === 'string') {
+                textToSave = approval.editedText;
+            }
+        }
+
+        if (!ensureSidePromptTextNotBlank(textToSave, tpl, payload.trigger || 'queued-batch')) {
+            results.push({ name, ok: false, error: new Error('Blank side prompt response') });
+            continue;
+        }
+
+        if (!itemsByLorebook.has(item.lorebookName)) {
+            itemsByLorebook.set(item.lorebookName, { items: [], names: [] });
+        }
+        const group = itemsByLorebook.get(item.lorebookName);
+        group.items.push({
+            title: item.unifiedTitle,
+            content: textToSave,
+            defaults: item.defaults,
+            entryOverrides: item.entryOverrides,
+            sidePromptHistory: item.sidePromptHistory,
+            metadataUpdates: {
+                [`STMB_sp_${tpl.key}_lastMsgId`]: compiledScene?.metadata?.sceneEnd ?? null,
+                [`STMB_sp_${tpl.key}_lastRunAt`]: new Date().toISOString(),
+                STMB_tracker_lastMsgId: compiledScene?.metadata?.sceneEnd ?? null,
+                STMB_tracker_lastRunAt: new Date().toISOString(),
+            },
+            metadataFactory: createSidePromptRegenerationMetadataFactory(
+                tpl,
+                item.priorContent,
+                compiledScene,
+                item.runtimeMacros,
+            ),
+        });
+        group.names.push(name);
+    }
+
+    for (const [lorebookName, group] of itemsByLorebook.entries()) {
+        context.throwIfCancelled();
+        context.setState('saving', { detail: lorebookName });
+        await withStmbWriteLane({ type: 'lorebook', name: lorebookName }, async () => {
+            const fresh = await loadWorldInfo(lorebookName);
+            if (!fresh?.entries) {
+                throw new Error(`Lorebook "${lorebookName}" could not be loaded.`);
+            }
+            await upsertLorebookEntriesBatch(lorebookName, fresh, group.items, {
+                refreshEditor: getStmbChatKey(job.chatRef) === getStmbChatKey()
+                    && extension_settings?.sloth_mb?.moduleSettings?.refreshEditor !== false,
+            });
+        });
+        for (const name of group.names) {
+            results.push({ name, ok: true });
+        }
+    }
+
+    const succeeded = results.filter(result => result.ok);
+    const failed = results.filter(result => !result.ok);
+    context.setResult({
+        successes: succeeded.map(result => result.name),
+        failures: failed.map(result => ({ name: result.name, message: String(result.error?.message || result.error || '') })),
+    });
+    if (succeeded.length === 0 && failed.length > 0) {
+        throw new Error(failed[0].error?.message || 'All side prompts in this batch failed.');
+    }
+}
+
+let sidePromptJobExecutorRegistered = false;
+function ensureSidePromptJobExecutorRegistered() {
+    if (sidePromptJobExecutorRegistered) return;
+    registerStmbJobExecutor('sidePrompt', executeQueuedSidePromptJob);
+    registerStmbJobExecutor('sidePromptBatch', executeQueuedSidePromptBatchJob);
+    sidePromptJobExecutorRegistered = true;
+}
+
+function summarizeMissingSetMacros(skipped = []) {
+    const missing = [];
+    const seen = new Set();
+    for (const item of skipped || []) {
+        if (item.reason !== 'missing-macros') continue;
+        for (const token of item.missingRuntimeMacros || []) {
+            if (seen.has(token)) continue;
+            seen.add(token);
+            missing.push(token);
+        }
+    }
+    return missing;
+}
+
+function parseManualRange(range) {
+    if (!range) return null;
+    const m = String(range).trim().match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+    if (!m) return { error: 'format' };
+    const start = parseInt(m[1], 10);
+    const end = parseInt(m[2], 10);
+    if (!(start >= 0 && end >= start && end < chat.length)) {
+        return { error: 'bounds' };
+    }
+    return { start, end };
+}
+
+/**
+ * Evaluate tracker prompts and fire if thresholds are met
+ */
+let trackerCheckpointRevision = 0;
+const trackerCheckpoints = new Map();
+const activeTrackerEvaluations = new Set();
+export function invalidateTrackerCheckpoints() {
+    trackerCheckpointRevision++;
+    trackerCheckpoints.clear();
+}
+
+export async function evaluateTrackers() {
+    const originKey=getStmbChatKey();
+    if(activeTrackerEvaluations.has(originKey))return;
+    activeTrackerEvaluations.add(originKey);
+    const parentTask = createStmbInFlightTask('SidePrompts:onInterval');
+    const evalEpoch = parentTask.epoch;
+    try {
+        throwIfStmbStopped(evalEpoch);
+        const trackerChatKey = getStmbChatKey();
+        const trackerRef=getCurrentStmbChatRef();
+        const trackerMetadata = chat_metadata;
+        const sameTrackerOrigin = () => getStmbChatKey() === trackerChatKey && chat_metadata === trackerMetadata;
+        const sceneContext = getCurrentMemoryBooksContext();
+        const sceneMarkers = getSceneMarkers() || {};
+        const moduleSettings = extension_settings?.sloth_mb?.moduleSettings || {};
+        const { setKey: selectedSetKey } = resolveAutomaticSidePromptSet(
+            sceneMarkers,
+            moduleSettings,
+            sceneContext,
+        );
+        let intervalRunItems;
+        if (selectedSetKey) {
+            const resolvedSet = await resolveSetItemsForRun(selectedSetKey, {}, { allowUnresolved: false });
+            const skipped = getAutomaticSetSkippedItems(resolvedSet.skipped, 'onInterval');
+            logSkippedSetItems(skipped, 'onInterval');
+            if (!resolvedSet.set) return;
+            intervalRunItems = filterAutomaticSidePromptSetItems(resolvedSet.runnable, 'onInterval');
+        } else {
+            const enabledInterval = await listByTrigger('onInterval');
+            intervalRunItems = (enabledInterval || []).map(tpl => ({
+                tpl,
+                baseTpl: tpl,
+                runtimeMacros: {},
+                name: tpl.name,
+                set: null,
+                item: null,
+            }));
+        }
+        if (!sameTrackerOrigin() || intervalRunItems.length === 0) return;
+
+        const defaultOverrides = resolveSidePromptConnection(null);
+
+        const currentLast = chat.length - 1;
+        if (currentLast < 0) return;
+        const minimum = Math.min(...intervalRunItems.map(item =>
+            Math.max(1, Number(item.tpl?.triggers?.onInterval?.visibleMessages ?? 50))));
+        // A tracker cannot be due if even a never-run tracker has too few turns.
+        // Stop counting as soon as the smallest threshold is reached.
+        let possible = 0;
+        for (let i = 0; i <= currentLast && possible < minimum; i++) {
+            if (chat[i] && !chat[i].is_system) possible++;
+        }
+        if (possible < minimum) return;
+
+        for (const runItem of intervalRunItems) {
+            if (!sameTrackerOrigin()) return;
+            const tpl = runItem.tpl;
+            const runtimeMacros = runItem.runtimeMacros || {};
+            const displayName = runItem.name || tpl.name;
+            const threshold = Math.max(1, Number(tpl?.triggers?.onInterval?.visibleMessages ?? 50));
+            if (currentLast + 1 < threshold) continue;
+            const history = getSidePromptHistory(tpl,runtimeMacros,['tracker']);
+            const checkpointKey = JSON.stringify([trackerChatKey,selectedSetKey,runItem.item?.id || '',
+                tpl.key,history.titleSource,history.titleBase,threshold,
+                tpl.settings?.lorebook?.targetLorebookName,getSidePromptChatLorebookOverrides(),
+                getHighestProcessedMessageBaseline()]);
+            const checkpoint = trackerCheckpoints.get(checkpointKey);
+            if (checkpoint && checkpoint.lastMsgId<=currentLast && isExistingLorebookName(checkpoint.book) &&
+                (Date.now()-checkpoint.lastRunAt < 10000 ||
+                    countVisibleMessagesSince(checkpoint.lastMsgId,currentLast) < threshold)) continue;
+            const checkpointRevision = trackerCheckpointRevision;
+            let lore;
+            try {
+                lore = await resolveSidePromptLorebook(tpl);
+            } catch (err) {
+                console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Unable to resolve lorebook for interval sideprompt "${displayName || 'unknown'}":`, err);
+                continue;
+            }
+
+            if (!sameTrackerOrigin()) return;
+            const streamKey=JSON.stringify([lore.name,history.templateKey,history.chatKey,history.titleSource,
+                history.titleSource==='override'?history.titleBase:'']);
+            if(hasActiveStmbTrackerJob(trackerChatKey,streamKey))continue;
+            let existing;
+            try {
+                // Read the persisted book; a cached entry is not a write baseline.
+                lore.data=await loadTrackerLorebook(lore.name,parentTask.signal);
+                if(!sameTrackerOrigin())return;
+                existing = resolveSidePromptHistory(lore.data, getSidePromptHistory(tpl, runtimeMacros, ['tracker'])).latest;
+            } catch (err) {
+                if (!reportSidePromptHistoryConflict(err, displayName)) throw err;
+                continue;
+            }
+            const lastMsgId = getSidePromptLastMessageId(tpl, existing);
+            if(lastMsgId>currentLast){
+                toastr.warning(tr('sloth_mb_TrackerCheckpointInvalid','The tracker checkpoint is outside the current chat. Review it before continuing.'),'STMemoryBooks',{preventDuplicates:true});
+                continue;
+            }
+            const lastRunAt = existing?.[`STMB_sp_${tpl.key}_lastRunAt`]
+                ? Date.parse(existing[`STMB_sp_${tpl.key}_lastRunAt`])
+                : (existing?.STMB_tracker_lastRunAt ? Date.parse(existing.STMB_tracker_lastRunAt) : null);
+            const now = Date.now();
+            if (!sameTrackerOrigin()) return;
+            if (checkpointRevision === trackerCheckpointRevision) {
+                if (trackerCheckpoints.size >= 128) trackerCheckpoints.clear();
+                trackerCheckpoints.set(checkpointKey,{book:lore.name,lastMsgId,lastRunAt});
+            }
+
+            // Internal debounce to prevent disk thrash (not user-configurable)
+            const debounceMs = 10_000; // 10 seconds
+            if (lastRunAt && now - lastRunAt < debounceMs) {
+                continue;
+            }
+
+            // Count visible messages since last checkpoint
+            const visibleSince = countVisibleMessagesSince(lastMsgId, currentLast);
+            if (visibleSince < threshold) {
+                continue;
+            }
+
+            // Keep the oldest unchecked source. Advancing to a capped latest
+            // tail would permanently discard earlier unprocessed messages.
+            const includeHidden=!!extension_settings?.sloth_mb?.moduleSettings?.unhideBeforeMemory;
+            const window=planOriginalTrackerRange(chat,Math.max(0,lastMsgId+1),currentLast,includeHidden);
+            if(!window)continue;
+            const boundedStart=window.start,boundedEnd=window.end;
+
+            // Compile without temporarily unhiding messages in a live chat.
+            const source = captureTrackerSource(trackerChatKey, trackerMetadata, chat, boundedStart, boundedEnd);
+            const assertSource = () => {
+                if (!matchesTrackerSource(source, getStmbChatKey(), chat_metadata, chat)) {
+                    const error = new Error(tr('sloth_mb_TrackerSourceChanged', 'The tracker source chat or messages changed. Nothing was saved.'));
+                    error.code = 'STMB_TRACKER_SOURCE_CHANGED';
+                    throw error;
+                }
+            };
+            let compiled = null;
+            try {
+                assertSource();
+                compiled = compileScene(createSceneRequest(boundedStart, boundedEnd), {
+                    includeHiddenMessages: includeHidden,
+                });
+            } catch (err) {
+                console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Interval compile failed:`, err);
+                continue;
+            }
+
+            let prepared;
+            try {
+                prepared = await prepareSidePromptRun({
+                    tpl,
+                    loreData: lore.data,
+                    compiledScene: compiled,
+                    defaultOverrides,
+                    fallbackKinds: ['tracker'],
+                    runtimeMacros,
+                });
+            } catch (err) {
+                if (!reportSidePromptHistoryConflict(err, displayName)) throw err;
+                continue;
+            }
+
+            assertSource();
+            const trackerSource=makeQueuedTrackerSource(source,streamKey,prepared.existing,sha256);
+            await verifyStoredTrackerSource(trackerSource,trackerRef,parentTask.signal);
+            assertSource();
+            if (areStmbJobsEnabled()) {
+                ensureSidePromptJobExecutorRegistered();
+                enqueueStmbJob(buildSidePromptJob({
+                    tpl,
+                    lore,
+                    compiledScene: compiled,
+                    prepared,
+                    runtimeMacros,
+                    trigger: 'onInterval',
+                    chatKey: trackerChatKey,
+                    chatRef: trackerRef,
+                    trackerSource,
+                    setMeta: runItem.set ? { setKey: runItem.set.key, setName: runItem.set.name, itemId: runItem.item?.id || '' } : null,
+                }));
+                console.log('🦥 STMemoryBooks', `${MODULE_NAME}: Interval sideprompt queued`, {
+                    name: displayName,
+                    key: tpl.key,
+                    range: `${boundedStart}-${boundedEnd}`,
+                });
+                continue;
+            }
+
+            // Call LLM
+            let resultText = '';
+            const runEpoch = getStmbStopEpoch();
+            try {
+                console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt attempt`, {
+                    trigger: 'onInterval',
+                    name: displayName,
+                    key: tpl.key,
+                    range: `${boundedStart}-${boundedEnd}`,
+                    visibleSince,
+                    threshold,
+                    api: prepared.conn.api,
+                    model: prepared.conn.model,
+                });
+                resultText = await runSidePromptAttempt({
+                    taskLabel: `SidePrompt:onInterval:${tpl?.key || tpl?.name || 'unknown'}`,
+                    finalPrompt: prepared.finalPrompt,
+                    conn: prepared.conn,
+                    runEpoch,
+                });
+            } catch (err) {
+                if (isStmbStopError(err)) return;
+                console.error('🦥 STMemoryBooks', `${MODULE_NAME}: Interval sideprompt LLM failed:`, err);
+                toastr.error(tr('sloth_mb_Toast_SidePromptFailed', 'SidePrompt "{{name}}" failed: {{message}}', { name: displayName, message: tr('sloth_mb_SlothProviderRequestFailed', 'Model request failed. Check the connection profile.') }), 'STMemoryBooks');
+                continue;
+            }
+
+            throwIfStmbStopped(runEpoch);
+            assertSource();
+            await verifyStoredTrackerSource(trackerSource,trackerRef,parentTask.signal);
+            assertSource();
+            if (!ensureSidePromptTextNotBlank(resultText, tpl, 'onInterval')) continue;
+
+            // Preview gating if enabled
+            try {
+                throwIfStmbStopped(runEpoch);
+                const previewResult = await resolveSidePromptPreview({
+                    tpl,
+                    initialText: resultText,
+                    finalPrompt: prepared.finalPrompt,
+                    conn: prepared.conn,
+                    compiledScene: compiled,
+                    runEpoch,
+                    queuePreview: true,
+                    unifiedTitle: prepared.unifiedTitle,
+                    retryTaskLabel: `SidePrompt:onInterval:retry:${tpl?.key || tpl?.name || 'unknown'}`,
+                    assertSource,
+                });
+                if (!previewResult.approved) {
+                    console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt "${tpl.name}" canceled in preview; skipping save`);
+                    continue;
+                }
+                resultText = previewResult.text;
+            } catch (previewErr) {
+                if (isStmbStopError(previewErr)) return;
+                if (previewErr?.code === 'STMB_TRACKER_SOURCE_CHANGED') throw previewErr;
+                reportUnapprovedSidePromptPreview(previewErr);
+                continue;
+            }
+
+            if (!ensureSidePromptTextNotBlank(resultText, tpl, 'onInterval')) continue;
+
+            // Upsert entry and update metadata checkpoint (generic + legacy for one-way compat)
+            try {
+                throwIfStmbStopped(runEpoch);
+                const lbs = getEffectiveLorebookSettingsForTemplate(tpl);
+                const { defaults, entryOverrides } = makeUpsertParamsFromLorebook(lbs, runtimeMacros);
+                const endId = compiled?.metadata?.sceneEnd ?? currentLast;
+                assertSource();
+                await withFreshSidePromptLorebook(lore.name, async fresh => {
+                    assertSource();
+                    verifyTrackerTarget(fresh,prepared.sidePromptHistory,trackerSource);
+                    await verifyStoredTrackerSource(trackerSource,trackerRef,parentTask.signal);
+                    assertSource();
+                    if(isManagedNexusWorld(extension_settings.sloth_mb,lore.name))throw trackerTargetConflict();
+                    return upsertLorebookEntryByTitle(lore.name, fresh, prepared.unifiedTitle, resultText, {
+                    defaults,
+                    entryOverrides,
+                    sidePromptHistory: prepared.sidePromptHistory,
+                    metadataUpdates: {
+                        [`STMB_sp_${tpl.key}_lastMsgId`]: endId,
+                        [`STMB_sp_${tpl.key}_lastRunAt`]: new Date().toISOString(),
+                        STMB_tracker_lastMsgId: endId,
+                        STMB_tracker_lastRunAt: new Date().toISOString(),
+                    },
+                    metadataFactory: createSidePromptRegenerationMetadataFactory(
+                        tpl,
+                        prepared.prior,
+                        compiled,
+                        runtimeMacros,
+                    ),
+                    refreshEditor: extension_settings?.sloth_mb?.moduleSettings?.refreshEditor !== false,
+                    });
+                },name=>loadTrackerLorebook(name,parentTask.signal));
+                console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt success`, {
+                    trigger: 'onInterval',
+                    name: displayName,
+                    key: tpl.key,
+                    saved: true,
+                    contentChars: resultText.length,
+                });
+            } catch (err) {
+                if (['STMB_TRACKER_SOURCE_CHANGED','STMB_TRACKER_TARGET_CHANGED'].includes(err?.code))throw err;
+                console.error('🦥 STMemoryBooks', `${MODULE_NAME}: Interval sideprompt upsert failed:`, err);
+                toastr.error(tr('sloth_mb_Toast_FailedToUpdateSidePrompt', 'Failed to update sideprompt entry "{{name}}"', { name: tpl.name }), 'STMemoryBooks');
+                continue;
+            }
+        }
+    } catch (outer) {
+        if (isStmbStopError(outer)) return;
+        if (['STMB_TRACKER_SOURCE_CHANGED','STMB_TRACKER_TARGET_CHANGED'].includes(outer?.code))toastr.warning(formatSlothException(outer),'STMemoryBooks',{preventDuplicates:true});
+        else console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Interval evaluation stopped`, outer);
+    } finally {
+        activeTrackerEvaluations.delete(originKey);
+        parentTask.finish();
+    }
+}
+
+/**
+ * Run plotpoints and auto scoreboards after a memory run using the same compiled scene
+ * @param {Object} compiledScene
+ */
+async function resolveAfterMemoryItems(sceneMarkers, moduleSettings, sceneContext) {
+    const { setKey } = resolveAutomaticSidePromptSet(sceneMarkers, moduleSettings, sceneContext);
+    if (!setKey) {
+        return (await listByTrigger('onAfterMemory') || []).map(tpl => ({
+            tpl, baseTpl: tpl, runtimeMacros: {}, name: tpl.name, set: null, item: null,
+        }));
+    }
+    const resolvedSet = await resolveSetItemsForRun(setKey, {}, { allowUnresolved: false });
+    const skipped = getAutomaticSetSkippedItems(resolvedSet.skipped, 'onAfterMemory');
+    logSkippedSetItems(skipped, 'onAfterMemory');
+    if (!resolvedSet.set) {
+        toastr.warning(translate('Selected side prompt set was not found. No after-memory side prompts were run.', 'sloth_mb_SidePromptSetMissingNoFallback'), 'STMemoryBooks');
+        return [];
+    }
+    const missingMacros = summarizeMissingSetMacros(skipped);
+    if (missingMacros.length) {
+        toastr.warning(tr('sloth_mb_SidePromptSetSkippedUnresolvedMacros',
+            'Skipped side prompt set items with unresolved macros: {{macros}}.',
+            { macros: missingMacros.join(', ') }), 'STMemoryBooks');
+    }
+    return filterAutomaticSidePromptSetItems(resolvedSet.runnable, 'onAfterMemory');
+}
+
+/** Prepare a reviewed Sloth note for the selected lorebook. */
+export async function proposeReviewedNpcRecords(preset,destination,source,profile,{ref,storyKey,signal,onRequestMetric,fromLorebook=false}){
+    const records=listSlothNpcRecords(destination.original,storyKey);
+    const task=createStmbInFlightTask('SidePrompts:npcRecords');
+    try{
+        const raw=await runSidePromptAttempt({taskLabel:'SidePrompts:npcRecords',finalPrompt:buildSlothNpcPrompt({records,source,fromLorebook,blockOrder:fromLorebook ? undefined : extension_settings?.sloth_mb?.moduleSettings?.promptBlockOrders?.sidePrompt}),
+            conn:resolveSidePromptConnection(profile),runEpoch:task.epoch,signal,onRequestMetric,singleAttempt:true,timeoutSeconds:extension_settings?.sloth_mb?.moduleSettings?.slothAiTimeoutSeconds,maxResponseTokens:getSlothMaxResponseTokens(extension_settings?.sloth_mb)});
+        return readSlothNpcChanges(raw,{records,source}).map(change=>({
+            label:change.name,text:change.text,keywords:normalizeSlothSideKeywords(change.keywords.length?change.keywords:(change.uid!==null?destination.original.entries[change.uid]?.key??[]:[])),
+            evidence:change.evidence,
+            target:change.uid===null?null:destination.original.entries[change.uid],
+            stage:(book,content,keywords)=>stageSlothNpcChange(book,change,{ref,storyKey,
+                createEntry:working=>createWorldInfoEntry(destination.name,working),recall:preset.recall,content,keywords}),
+        }));
+    }finally{task.finish();}
+}
+
+/** Resolve the same reviewed target before a paid Sloth request. No writes. */
+export function prepareReviewedSidePrompt(preset,original,{chatRef,storyKey='',allowLegacyInheritance=false}={}) {
+    if(preset.sharedKey&&collectTemplateRuntimeMacros({prompt:preset.text,responseFormat:preset.responseFormat}).length)
+        throw new Error('This shared prompt requires unresolved command macros. Use the Original command or save a compatible Sloth copy.');
+    const tpl = {key: preset.id, name: '🦥 '+preset.name};
+    const sidePromptHistory = getSidePromptHistory(tpl, {}, [], chatRef);
+    sidePromptHistory.legacyTitles = [];
+    if(storyKey)sidePromptHistory.storyKey=storyKey;
+    const resolved = resolveSidePromptHistory(original, sidePromptHistory);
+    let existingUid = preset.destination.entry?.uid;
+    if(storyKey&&existingUid===undefined&&!resolved.latest){
+        const candidates=Object.values(original.entries).filter(entry=>{
+            const history=entry.STMB_sidePromptHistory;
+            return !history?.storyKey&&history?.templateKey===preset.id&&sameSlothSideOwner(history,chatRef)&&
+                history.titleSource==='name'&&canContinueSlothSideEntry(entry,preset.id,chatRef,
+                    {storyKey,allowLegacyInheritance:true});
+        });
+        const local=candidates.filter(entry=>entry.STMB_sidePromptHistory.chatKey===sidePromptHistory.chatKey);
+        const eligible=allowLegacyInheritance?candidates:local;
+        if(eligible.length===1)existingUid=eligible[0].uid;
+        else if(candidates.length)throw new Error('Choose the existing Side Prompt entry; its story is ambiguous.');
+    }
+    if (existingUid === undefined && !resolved.latest && preset.id === SLOTH_DIARY_ID) {
+        const legacy = Object.values(original.entries).filter(entry =>
+            entry.STMB_sidePromptHistory?.chatKey === sidePromptHistory.chatKey &&
+            /^Diary\s*\(Don['’]t read it\)(?:$|\s|-)/iu.test(entry.comment || '') &&
+            canContinueSlothSideEntry(entry, preset.id, chatRef,{storyKey,allowLegacyInheritance}));
+        if (legacy.length === 1) existingUid = legacy[0].uid;
+    }
+    let target = resolved.latest;
+    if (existingUid !== undefined) {
+        sidePromptHistory.existingEntryUid = existingUid;
+        target = resolveSidePromptHistory(original, sidePromptHistory).latest;
+        if (!canContinueSlothSideEntry(target, preset.id, chatRef,{storyKey,allowLegacyInheritance:true})) throw new Error('Side Prompt target entry changed.');
+    }
+    const adopted = target && existingUid !== undefined && !resolved.latest;
+    const preserveTitle = adopted || target?.STMB_slothPreserveTitle === true || !!(storyKey&&target);
+    const title = getUnifiedSidePromptTitle(tpl);
+    guardArchivedNexusSidePromptWrite(original,title,sidePromptHistory.titleBase);
+    return {tpl,sidePromptHistory,target,adopted,preserveTitle,title};
+}
+
+export async function proposeReviewedSidePrompt(preset, lorebookName, original, compiledScene, profile, savedScene,
+    { recallMode = 'disabled', nexus, chatRef, storyKey='', allowLegacyInheritance=false, onRequestMetric=null, signal=null, sourceThrough } = {}) {
+    // A saved summary is not proof of exact dialogue.
+    if (preset.id === SLOTH_QUOTES_ID && !compiledScene) {
+        throw new Error('Memorable Quotes requires the original chat messages.');
+    }
+    const task = createStmbInFlightTask('SidePrompts:reviewedSloth');
+    try {
+        const {tpl,sidePromptHistory,target,adopted,preserveTitle,title}=prepareReviewedSidePrompt(preset,original,{chatRef,storyKey,allowLegacyInheritance});
+        const prior = target?.content ?? '';
+        const reference = buildSlothSideReference(savedScene, nexus);
+        const referenceBlock = ['\n\n=== EXISTING MEMORY FOR REFERENCE (NOT NEW EVIDENCE) ===', reference,
+            '=== END REFERENCE ==='].join('\n');
+        const blockOrder = extension_settings?.sloth_mb?.moduleSettings?.promptBlockOrders?.sidePrompt;
+        const customized = Array.isArray(blockOrder) && hasCustomPromptBlockOrder('sidePrompt', blockOrder);
+        const contentPrompt = buildPrompt(customized ? preset.text : preset.text + referenceBlock, prior, compiledScene, preset.responseFormat, [], {}, [],
+            compiledScene ? null : savedScene.content, customized ? referenceBlock : '');
+        const finalPrompt = recallMode === 'keyword' ? contentPrompt + '\n\nReturn only JSON {"content":"the full requested note, in the requested format","keywords":["specific searchable phrase"]}. Suggest 2–5 distinct recall phrases based on the note. For no new details put [[NO_NEW_DETAILS]] in content.' : contentPrompt;
+        const conn = resolveSidePromptConnection(profile);
+        let text = await runSidePromptAttempt({taskLabel:'SidePrompts:reviewedSloth:'+tpl.key,
+            finalPrompt,conn,runEpoch:task.epoch,onRequestMetric,signal,singleAttempt:true,timeoutSeconds:extension_settings?.sloth_mb?.moduleSettings?.slothAiTimeoutSeconds,maxResponseTokens:getSlothMaxResponseTokens(extension_settings?.sloth_mb)});
+        let keywords = [];
+        if (recallMode === 'keyword' && typeof text === 'string') {
+            try {
+                const response=parseCompleteSlothObject(text);
+                const body=response.content??response.text;
+                if (typeof body === 'string') {
+                    text=body;
+                    keywords=normalizeSlothSideKeywords(response.keywords);
+                }
+            } catch { /* The review can accept plain text and user-entered keywords. */ }
+        }
+        if (!ensureSidePromptTextNotBlank(text,tpl,'reviewedSloth')) {
+            throw new Error('The Side Prompt returned empty content.');
+        }
+        if (text.trim() === SLOTH_NO_SIDE_DETAILS || (preset.builtin && text.trim() === prior.trim())) return null;
+        if(recallMode==='keyword'&&target&&Array.isArray(target.key))keywords=normalizeSlothSideKeywords([...target.key,...keywords]);
+        return {
+            text,keywords,target,
+            stage: (book, content, reviewedKeywords = []) => stageLorebookEntriesBatch(lorebookName, book, [{
+                title,content,sidePromptHistory,preserveSidePromptTitle:preserveTitle,archiveOnly:recallMode === 'disabled',
+                entryOverrides:{constant:recallMode === 'constant',
+                    vectorized:recallMode === 'vector',selective:recallMode==='keyword'||recallMode==='vector',key:recallMode === 'keyword' ? reviewedKeywords : [],keysecondary:[]},
+                metadataUpdates:{STMB_slothSideNote:true,STMB_slothSideBook:true,STMB_slothSideArchive:recallMode === 'disabled',
+                    ...(adopted ? { STMB_slothPreserveTitle:true,
+                        STMB_slothPreviousSideHistory:target.STMB_sidePromptHistory || null } : {}),
+                    ...(Number.isSafeInteger(sourceThrough)?{[`STMB_sp_${tpl.key}_lastMsgId`]:sourceThrough}:{}),
+                    [`STMB_sp_${tpl.key}_lastRunAt`]:new Date().toISOString()},
+            }]).lorebookData,
+        };
+    } finally {
+        task.finish();
+    }
+}
+
+export async function runAfterMemory(compiledScene, profile = null, options = {}) {
+    const parentTask = createStmbInFlightTask('SidePrompts:onAfterMemory');
+    const runEpoch = parentTask.epoch;
+    try {
+        const retryJobSnapshots = Array.isArray(options.retryJobSnapshots)
+            ? options.retryJobSnapshots
+            : [];
+        if (areStmbJobsEnabled() && retryJobSnapshots.length > 0) {
+            ensureSidePromptJobExecutorRegistered();
+            let queued = 0;
+            for (let index = 0; index < retryJobSnapshots.length; index++) {
+                const snapshot = retryJobSnapshots[index];
+                if (!snapshot || !['sidePrompt', 'sidePromptBatch'].includes(String(snapshot.type || ''))) {
+                    continue;
+                }
+                const queuedJob = enqueueStmbJob({
+                    ...structuredClone(snapshot),
+                    chatRef: options.chatRef || snapshot.chatRef || null,
+                    chatKey: options.chatKey || snapshot.chatKey || null,
+                    parentJobId: options.parentJobId || '',
+                    parentJobOrder: index,
+                });
+                if (queuedJob) queued++;
+            }
+            if (queued > 0 && extension_settings?.sloth_mb?.moduleSettings?.showNotifications !== false) {
+                toastr.info(__st_t_tag`Side Prompts after memory queued: ${queued}.`, 'STMemoryBooks');
+            }
+            return queued;
+        }
+
+        const sceneContext = options.sceneContext || getCurrentMemoryBooksContext();
+        const sceneMarkers = options.sceneMarkers || getSceneMarkers() || {};
+        const moduleSettings = options.settings?.moduleSettings
+            || extension_settings?.sloth_mb?.moduleSettings
+            || {};
+        const runItems = await resolveAfterMemoryItems(sceneMarkers, moduleSettings, sceneContext);
+
+        if (!runItems || runItems.length === 0) return;
+
+
+        // Determine default connection to use for side prompts
+        const defaultOverrides = resolveSidePromptConnection(profile);
+        console.debug('🦥 STMemoryBooks', `${MODULE_NAME}: runAfterMemory default overrides api=${defaultOverrides.api} model=${defaultOverrides.model} temp=${defaultOverrides.temperature}`);
+        const settings = extension_settings?.sloth_mb;
+        const refreshEditor = settings?.moduleSettings?.refreshEditor !== false;
+        const showNotifications = settings?.moduleSettings?.showNotifications !== false;
+        const results = [];
+
+        const maxConcurrent = clampInt(Number(settings?.moduleSettings?.sidePromptsMaxConcurrent ?? 2),1,10);
+        const lorebookResolveContext = { chatRef: options.chatRef || null };
+
+        if (areStmbJobsEnabled()) {
+            ensureSidePromptJobExecutorRegistered();
+            let queued = 0;
+            const preparedItems = [];
+            for (const runItem of runItems) {
+                const tpl = runItem.tpl;
+                let lore, prepared;
+                try {
+                    lore = await resolveSidePromptLorebook(tpl, lorebookResolveContext);
+                    prepared = await prepareSidePromptRun({
+                        tpl,
+                        loreData: lore.data,
+                        compiledScene,
+                        defaultOverrides,
+                        fallbackKinds: ['plotpoints', 'scoreboard'],
+                        runtimeMacros: runItem.runtimeMacros,
+                    });
+                } catch (err) {
+                    if (!reportSidePromptHistoryConflict(err, runItem.name || tpl.name)) throw err;
+                    continue;
+                }
+                const lbs = getEffectiveLorebookSettingsForTemplate(tpl);
+                const { defaults, entryOverrides } = makeUpsertParamsFromLorebook(lbs, runItem.runtimeMacros || {});
+                preparedItems.push({
+                    tpl,
+                    lore,
+                    compiledScene,
+                    prepared,
+                    runtimeMacros: runItem.runtimeMacros,
+                    defaults,
+                    entryOverrides,
+                    displayName: runItem.name || tpl.name,
+                    setMeta: runItem.set ? { setKey: runItem.set.key, setName: runItem.set.name, itemId: runItem.item?.id || '' } : null,
+                });
+            }
+            for (let index = 0; index < preparedItems.length; index++) {
+                const item = preparedItems[index];
+                enqueueStmbJob(buildSidePromptJob({
+                    tpl: item.tpl,
+                    lore: item.lore,
+                    compiledScene,
+                    prepared: item.prepared,
+                    runtimeMacros: item.runtimeMacros,
+                    trigger: 'onAfterMemory',
+                    setMeta: item.setMeta,
+                    chatRef: options.chatRef || null,
+                    chatKey: options.chatKey || null,
+                    parentJobId: options.parentJobId || '',
+                    parentJobOrder: index + Math.max(0, Number(options.parentJobOrderOffset) || 0),
+                }));
+                queued++;
+            }
+            if (queued > 0 && showNotifications) {
+                toastr.info(__st_t_tag`Side Prompts after memory queued: ${queued}.`, 'STMemoryBooks');
+            }
+            return queued;
+        }
+
+        // Partition into waves of size maxConcurrent
+        const waves = [];
+        for (let i = 0; i < runItems.length; i += maxConcurrent) {
+            waves.push(runItems.slice(i, i + maxConcurrent));
+        }
+
+        for (const wave of waves) {
+            throwIfStmbStopped(runEpoch);
+            // Run LLMs concurrently for this wave (scene-only prompts)
+            const llmPromises = wave.map(async (runItem) => {
+                const tpl = runItem.tpl;
+                try {
+                    const lore = await resolveSidePromptLorebook(tpl, lorebookResolveContext);
+                    const prepared = await prepareSidePromptRun({
+                        tpl,
+                        loreData: lore.data,
+                        compiledScene,
+                        defaultOverrides,
+                        fallbackKinds: ['plotpoints', 'scoreboard'],
+                        runtimeMacros: runItem.runtimeMacros,
+                    });
+                    console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt attempt`, {
+                        trigger: 'onAfterMemory',
+                        name: runItem.name || tpl.name,
+                        key: tpl.key,
+                        api: prepared.conn.api,
+                        model: prepared.conn.model,
+                    });
+                    const text = await runSidePromptAttempt({
+                        taskLabel: `SidePrompt:onAfterMemory:${tpl?.key || tpl?.name || 'unknown'}`,
+                        finalPrompt: prepared.finalPrompt,
+                        conn: prepared.conn,
+                        runEpoch,
+                    });
+                    return {
+                        ok: true,
+                        runItem,
+                        tpl,
+                        lore,
+                        text,
+                        unifiedTitle: prepared.unifiedTitle,
+                        sidePromptHistory: prepared.sidePromptHistory,
+                        finalPrompt: prepared.finalPrompt,
+                        priorContent: prepared.prior,
+                        conn: prepared.conn,
+                    };
+                } catch (e) {
+                    if (reportSidePromptHistoryConflict(e, runItem.name || tpl.name)) {
+                        return { ok: false, runItem, tpl, error: e, cancelled: false };
+                    }
+                    if (!isStmbStopError(e)) {
+                        console.error('🦥 STMemoryBooks', `${MODULE_NAME}: Wave LLM failed for "${tpl.name}":`, e);
+                    }
+                    return { ok: false, runItem, tpl, error: e, cancelled: isStmbStopError(e) };
+                }
+            });
+
+            const llmResults = await Promise.all(llmPromises.map(p => p.then(r => ({ ...r, _completedAt: performance.now() }))));
+            throwIfStmbStopped(runEpoch);
+
+            // Present previews in order of receipt
+            llmResults.sort((a, b) => a._completedAt - b._completedAt);
+
+            // Build batch items from successes (preview-gated, receipt order)
+            const itemsByLorebook = new Map();
+            for (const r of llmResults) {
+                if (!r.ok) {
+                    if (r.cancelled) continue;
+                    results.push({ name: r.runItem?.name || r.tpl?.name || 'unknown', ok: false, error: r.error });
+                    continue;
+                }
+
+                let textToSave = r.text;
+                let approved = true;
+
+                if (!ensureSidePromptTextNotBlank(textToSave, r.tpl, 'onAfterMemory')) {
+                    results.push({ name: r.tpl.name, ok: false, error: new Error('Blank side prompt response') });
+                    continue;
+                }
+
+                try {
+                    throwIfStmbStopped(runEpoch);
+                    const previewResult = await resolveSidePromptPreview({
+                        tpl: r.tpl,
+                        initialText: textToSave,
+                        finalPrompt: r.finalPrompt,
+                        conn: r.conn,
+                        compiledScene,
+                        runEpoch,
+                        queuePreview: true,
+                        unifiedTitle: r.unifiedTitle,
+                        retryTaskLabel: `SidePrompt:onAfterMemory:retry:${r.tpl?.key || r.tpl?.name || 'unknown'}`,
+                    });
+                    approved = previewResult.approved;
+                    textToSave = previewResult.text;
+                } catch (previewErr) {
+                    if (isStmbStopError(previewErr)) return;
+                    reportUnapprovedSidePromptPreview(previewErr);
+                    approved = false;
+                }
+
+                if (approved) {
+                    if (!ensureSidePromptTextNotBlank(textToSave, r.tpl, 'onAfterMemory')) {
+                        results.push({ name: r.tpl.name, ok: false, error: new Error('Blank side prompt response') });
+                        continue;
+                    }
+                    throwIfStmbStopped(runEpoch);
+                    const tpl = r.tpl;
+                    const lbs = getEffectiveLorebookSettingsForTemplate(tpl);
+                    const { defaults, entryOverrides } = makeUpsertParamsFromLorebook(lbs, r.runItem?.runtimeMacros || {});
+                    const loreName = r.lore?.name;
+                    if (!loreName) {
+                        results.push({ name: tpl.name, ok: false, error: new Error('Missing lorebook') });
+                        continue;
+                    }
+                    if (!itemsByLorebook.has(loreName)) {
+                        itemsByLorebook.set(loreName, { lore: r.lore, items: [], names: [] });
+                    }
+                    const group = itemsByLorebook.get(loreName);
+                    group.items.push({
+                        title: r.unifiedTitle,
+                        content: textToSave,
+                        defaults,
+                        entryOverrides,
+                        sidePromptHistory: r.sidePromptHistory,
+                        metadataUpdates: {
+                            [`STMB_sp_${tpl.key}_lastRunAt`]: new Date().toISOString(),
+                        },
+                        metadataFactory: createSidePromptRegenerationMetadataFactory(
+                            tpl,
+                            r.priorContent,
+                            compiledScene,
+                            r.runItem?.runtimeMacros || {},
+                        ),
+                    });
+                    group.names.push(r.runItem?.name || tpl.name);
+                } else {
+                    results.push({ name: r.runItem?.name || r.tpl.name, ok: false, error: new Error('User canceled or retry in preview') });
+                }
+            }
+
+            for (const [loreName, group] of itemsByLorebook.entries()) {
+                try {
+                    throwIfStmbStopped(runEpoch);
+                    // Batch save this wave against the latest state while holding the book lane.
+                    await withFreshSidePromptLorebook(loreName, latest =>
+                        upsertLorebookEntriesBatch(loreName, latest, group.items, { refreshEditor }));
+
+                    // Only now count successes and toast per-template successes
+                    for (const name of group.names) {
+                        results.push({ name, ok: true });
+                        if (showNotifications) {
+                            toastr.success(__st_t_tag`SidePrompt "${name}" updated.`, 'STMemoryBooks');
+                        }
+                        console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt success`, {
+                            trigger: 'onAfterMemory',
+                            name,
+                            saved: true,
+                        });
+                    }
+                } catch (saveErr) {
+                    if (isStmbStopError(saveErr)) return;
+                    console.error('🦥 STMemoryBooks', `${MODULE_NAME}: Wave save failed:`, saveErr);
+                    toastr.error(translate('Failed to save SidePrompt updates for this wave', 'sloth_mb_Toast_FailedToSaveWave'), 'STMemoryBooks');
+                    // Mark these as failed since they were not persisted
+                    for (const name of group.names) {
+                        results.push({ name, ok: false, error: saveErr });
+                    }
+                }
+            }
+        }
+        // Aggregated notifications for AfterMemory side prompts
+        if (showNotifications && results.length > 0) {
+            const succeeded = results.filter(r => r.ok).map(r => r.name);
+            const failed = results.filter(r => !r.ok).map(r => r.name);
+            const okCount = succeeded.length;
+            const failCount = failed.length;
+            const summarize = (arr) => {
+                const maxNames = 5;
+                if (arr.length === 0) return '';
+                const names = arr.slice(0, maxNames).join(', ');
+                const more = arr.length > maxNames ? `, +${arr.length - maxNames} more` : '';
+                return `${names}${more}`;
+            };
+            if (failCount === 0) {
+                toastr.info(__st_t_tag`Side Prompts after memory: ${okCount} succeeded. ${summarize(succeeded)}`, 'STMemoryBooks');
+            } else {
+                toastr.warning(__st_t_tag`Side Prompts after memory: ${okCount} succeeded, ${failCount} failed. ${failCount ? summarize(failed) : ''}`, 'STMemoryBooks');
+            }
+        }
+    } catch (outer) {
+        if (isStmbStopError(outer)) return;
+        // No lorebook => do nothing
+    } finally {
+        parentTask.finish();
+    }
+}
+
+
+
+/**
+ * Unified manual side prompt runner
+ * Usage: /sloth_mb-sideprompt "Name" {{macro}}="value" [X-Y]
+ */
+export async function runSidePrompt(args) {
+    const parentTask = createStmbInFlightTask('SidePrompts:manual');
+    const runEpoch = parentTask.epoch;
+    try {
+        const parsed = parseSidePromptCommandInput(args);
+        if (parsed.error || !parsed.name) {
+            toastr.error(translate('SidePrompt name not provided. Usage: /sloth_mb-sideprompt "Name" {{macro}}="value" [X-Y]', 'sloth_mb_Toast_SidePromptNameNotProvided'), 'STMemoryBooks');
+            return '';
+        }
+        const { name, range, runtimeMacros } = parsed;
+
+        const tpl = await findTemplateByName(name);
+        if (!tpl) {
+            toastr.error(translate('SidePrompt template not found. Check name.', 'sloth_mb_Toast_SidePromptNotFound'), 'STMemoryBooks');
+            return '';
+        }
+        // Enforce manual gating: only allow /sloth_mb-sideprompt if template has the sideprompt command enabled
+        const manualEnabled = Array.isArray(tpl?.triggers?.commands) && tpl.triggers.commands.some(c => String(c).toLowerCase() === 'sideprompt');
+        if (!manualEnabled) {
+            toastr.error(translate('Manual run is disabled for this template. Enable "Allow manual run via /sloth_mb-sideprompt" in the template settings.', 'sloth_mb_Toast_ManualRunDisabled'), 'STMemoryBooks');
+            return '';
+        }
+
+        const requiredRuntimeMacros = collectTemplateRuntimeMacros(tpl);
+        const missingRuntimeMacros = requiredRuntimeMacros.filter(token => !Object.hasOwn(runtimeMacros, token));
+        if (missingRuntimeMacros.length > 0) {
+            const usageMacros = requiredRuntimeMacros.map(token => `${token}="value"`).join(' ');
+            toastr.error(
+                __st_t_tag`SidePrompt "${tpl.name}" requires: ${missingRuntimeMacros.join(', ')}. Usage: /sloth_mb-sideprompt "${tpl.name}" ${usageMacros} [X-Y]`,
+                'STMemoryBooks',
+            );
+            return '';
+        }
+
+        const lore = await resolveSidePromptLorebook(tpl);
+
+        const currentLast = chat.length - 1;
+        if (currentLast < 0) {
+            toastr.error(translate('No messages available.', 'sloth_mb_Toast_NoMessagesAvailable'), 'STMemoryBooks');
+            return '';
+        }
+
+        // Compile window
+        let compiled = null;
+        if (range) {
+            const m = String(range).trim().match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+            if (!m) {
+                toastr.error(translate('Invalid range format. Use X-Y', 'sloth_mb_Toast_InvalidRangeFormat'), 'STMemoryBooks');
+                return '';
+            }
+            const start = parseInt(m[1], 10);
+            const end = parseInt(m[2], 10);
+            if (!(start >= 0 && end >= start && end < chat.length)) {
+                toastr.error(translate('Invalid message range for /sloth_mb-sideprompt', 'sloth_mb_Toast_InvalidMessageRange'), 'STMemoryBooks');
+                return '';
+            }
+            try {
+                compiled = await compileRange(start, end);
+            } catch (err) {
+                toastr.error(translate('Failed to compile the specified range', 'sloth_mb_Toast_FailedToCompileRange'), 'STMemoryBooks');
+                return '';
+            }
+        } else {
+            // Since-last behavior with cap
+            if (!hasShownSidePromptRangeTip) {
+                toastr.info(translate('Tip: You can run a specific range with /sloth_mb-sideprompt "Name" {{macro}}="value" X-Y (e.g., /sloth_mb-sideprompt "Scoreboard" 100-120). Running without a range uses messages since the last checkpoint.', 'sloth_mb_Toast_SidePromptRangeTip'), 'STMemoryBooks');
+                hasShownSidePromptRangeTip = true;
+            }
+            const existingForLast = resolveSidePromptHistory(lore.data, getSidePromptHistory(tpl, runtimeMacros, ['scoreboard', 'plotpoints', 'tracker'])).latest;
+            const lastMsgId = getSidePromptLastMessageId(tpl, existingForLast);
+
+            const start = Math.max(0, lastMsgId + 1);
+            const cap = 200;
+            const boundedStart = Math.max(start, currentLast - cap + 1);
+
+            try {
+                compiled = await compileRange(boundedStart, currentLast);
+            } catch (err) {
+                toastr.error(translate('Failed to compile messages for /sloth_mb-sideprompt', 'sloth_mb_Toast_FailedToCompileMessages'), 'STMemoryBooks');
+                return '';
+            }
+        }
+        const defaultOverrides = resolveSidePromptConnection(null);
+        const prepared = await prepareSidePromptRun({
+            tpl,
+            loreData: lore.data,
+            compiledScene: compiled,
+            defaultOverrides,
+            fallbackKinds: ['scoreboard', 'plotpoints', 'tracker'],
+            runtimeMacros,
+        });
+
+        if (areStmbJobsEnabled()) {
+            ensureSidePromptJobExecutorRegistered();
+            enqueueStmbJob(buildSidePromptJob({
+                tpl,
+                lore,
+                compiledScene: compiled,
+                prepared,
+                runtimeMacros,
+                trigger: 'manual',
+            }));
+            toastr.info(__st_t_tag`SidePrompt "${tpl.name}" queued.`, 'STMemoryBooks');
+            return '';
+        }
+
+        // Call LLM
+        let resultText = '';
+        try {
+            console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt attempt`, {
+                trigger: 'manual',
+                name: tpl.name,
+                key: tpl.key,
+                rangeProvided: !!range,
+                api: prepared.conn.api,
+                model: prepared.conn.model,
+            });
+            resultText = await runSidePromptAttempt({
+                taskLabel: `SidePrompt:manual:${tpl?.key || tpl?.name || 'unknown'}`,
+                finalPrompt: prepared.finalPrompt,
+                conn: prepared.conn,
+                runEpoch,
+            });
+            throwIfStmbStopped(runEpoch);
+            if (!ensureSidePromptTextNotBlank(resultText, tpl, 'manual')) return '';
+
+            // Preview gating if enabled
+            try {
+                throwIfStmbStopped(runEpoch);
+                const previewResult = await resolveSidePromptPreview({
+                    tpl,
+                    initialText: resultText,
+                    finalPrompt: prepared.finalPrompt,
+                    conn: prepared.conn,
+                    compiledScene: compiled,
+                    runEpoch,
+                    unifiedTitle: prepared.unifiedTitle,
+                    retryTaskLabel: `SidePrompt:manual:retry:${tpl?.key || tpl?.name || 'unknown'}`,
+                });
+                if (!previewResult.approved) {
+                    toastr.info(__st_t_tag`SidePrompt "${tpl.name}" canceled.`, 'STMemoryBooks');
+                    return '';
+                }
+                resultText = previewResult.text;
+            } catch (previewErr) {
+                if (isStmbStopError(previewErr)) return '';
+                reportUnapprovedSidePromptPreview(previewErr);
+                return '';
+            }
+            throwIfStmbStopped(runEpoch);
+            if (!ensureSidePromptTextNotBlank(resultText, tpl, 'manual')) return '';
+            const lbs = getEffectiveLorebookSettingsForTemplate(tpl);
+            const { defaults, entryOverrides } = makeUpsertParamsFromLorebook(lbs, runtimeMacros);
+            const endId = compiled?.metadata?.sceneEnd ?? currentLast;
+            await withFreshSidePromptLorebook(lore.name, fresh => upsertLorebookEntryByTitle(lore.name, fresh, prepared.unifiedTitle, resultText, {
+                defaults,
+                entryOverrides,
+                sidePromptHistory: prepared.sidePromptHistory,
+                metadataUpdates: {
+                    [`STMB_sp_${tpl.key}_lastMsgId`]: endId,
+                    [`STMB_sp_${tpl.key}_lastRunAt`]: new Date().toISOString(),
+                    STMB_tracker_lastMsgId: endId,
+                    STMB_tracker_lastRunAt: new Date().toISOString(),
+                },
+                metadataFactory: createSidePromptRegenerationMetadataFactory(
+                    tpl,
+                    prepared.prior,
+                    compiled,
+                    runtimeMacros,
+                ),
+                refreshEditor: extension_settings?.sloth_mb?.moduleSettings?.refreshEditor !== false,
+            }));
+            console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt success`, {
+                trigger: 'manual',
+                name: tpl.name,
+                key: tpl.key,
+                saved: true,
+                contentChars: resultText.length,
+            });
+            } catch (err) {
+                if (isStmbStopError(err)) return '';
+                console.error('🦥 STMemoryBooks', `${MODULE_NAME}: /sloth_mb-sideprompt failed:`, err);
+                toastr.error(__st_t_tag`SidePrompt "${tpl.name}" failed: ${formatSlothException(err)}`, 'STMemoryBooks');
+                return '';
+            }
+
+        toastr.success(__st_t_tag`SidePrompt "${tpl.name}" updated.`, 'STMemoryBooks');
+        return '';
+    } catch (outer) {
+        if (isStmbStopError(outer)) return '';
+        reportSidePromptHistoryConflict(outer, 'manual run');
+        return '';
+    } finally {
+        parentTask.finish();
+    }
+}
+
+/**
+ * Manual side prompt set runner.
+ * Usage:
+ * - /sloth_mb-sideprompt-set "Set Name" [X-Y]
+ * - /sloth_mb-sideprompt-macroset "Set Name" {{macro}}="value" [X-Y]
+ */
+export async function runSidePromptSet(args, options = {}) {
+    const parentTask = createStmbInFlightTask(options?.macroMode ? 'SidePrompts:macroset' : 'SidePrompts:set');
+    const runEpoch = parentTask.epoch;
+    try {
+        const parsed = parseSidePromptCommandInput(args);
+        if (parsed.error || !parsed.name) {
+            const message = options?.macroMode
+                ? translate('SidePrompt macroset guide: Choose a quoted set name, then fill any prompted macros. Usage: /sloth_mb-sideprompt-macroset "Name" {{macro}}="value" [X-Y].', 'sloth_mb_SidePromptMacroSetGuide')
+                : translate('Side prompt set name not provided. Usage: /sloth_mb-sideprompt-set "Name" [X-Y]', 'sloth_mb_Toast_SidePromptSetNameNotProvided');
+            toastr.error(message, 'STMemoryBooks');
+            return '';
+        }
+
+        const set = await findSetByName(parsed.name);
+        if (!set) {
+            toastr.error(translate('Side prompt set not found. Check name.', 'sloth_mb_Toast_SidePromptSetNotFound'), 'STMemoryBooks');
+            return '';
+        }
+
+        const resolvedSet = await resolveSetItemsForRun(set.key, parsed.runtimeMacros || {}, { allowUnresolved: false });
+        logSkippedSetItems(resolvedSet.skipped, options?.macroMode ? 'macroset' : 'sideprompt-set');
+        const missingRuntimeMacros = summarizeMissingSetMacros(resolvedSet.skipped);
+        if (missingRuntimeMacros.length > 0) {
+            const usageMacros = missingRuntimeMacros.map(token => `${token}="value"`).join(' ');
+            const command = options?.macroMode ? 'sideprompt-macroset' : 'sideprompt-macroset';
+            toastr.error(
+                __st_t_tag`Side prompt set "${set.name}" requires: ${missingRuntimeMacros.join(', ')}. Usage: /${command} "${set.name}" ${usageMacros} [X-Y]`,
+                'STMemoryBooks',
+            );
+            return '';
+        }
+
+        const runItems = resolvedSet.runnable || [];
+        if (runItems.length === 0) {
+            toastr.warning(translate('No runnable side prompts were found in this set.', 'sloth_mb_Toast_NoRunnableSidePromptsInSet'), 'STMemoryBooks');
+            return '';
+        }
+
+        const currentLast = chat.length - 1;
+        if (currentLast < 0) {
+            toastr.error(translate('No messages available.', 'sloth_mb_Toast_NoMessagesAvailable'), 'STMemoryBooks');
+            return '';
+        }
+
+        let compiled = null;
+        const loreByItemId = new Map();
+        const conflictedItemIds = new Set();
+        if (parsed.range) {
+            const range = parseManualRange(parsed.range);
+            if (range?.error === 'format') {
+                toastr.error(translate('Invalid range format. Use X-Y', 'sloth_mb_Toast_InvalidRangeFormat'), 'STMemoryBooks');
+                return '';
+            }
+            if (range?.error === 'bounds') {
+                toastr.error(translate('Invalid message range for /sloth_mb-sideprompt-set', 'sloth_mb_Toast_InvalidSetMessageRange'), 'STMemoryBooks');
+                return '';
+            }
+            try {
+                compiled = await compileRange(range.start, range.end);
+            } catch (err) {
+                toastr.error(translate('Failed to compile the specified range', 'sloth_mb_Toast_FailedToCompileRange'), 'STMemoryBooks');
+                return '';
+            }
+        } else {
+            if (!hasShownSidePromptRangeTip) {
+                toastr.info(translate('Tip: You can run a specific range with /sloth_mb-sideprompt-set "Name" X-Y. Running without a range uses messages since the last checkpoint.', 'sloth_mb_Toast_SidePromptSetRangeTip'), 'STMemoryBooks');
+                hasShownSidePromptRangeTip = true;
+            }
+
+            let earliestLastMsgId = null;
+            for (const runItem of runItems) {
+                let lore;
+                try {
+                    lore = await resolveSidePromptLorebook(runItem.tpl);
+                    loreByItemId.set(runItem.item.id, lore);
+                } catch (err) {
+                    console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: Unable to resolve lorebook for side prompt set item "${runItem.name}":`, err);
+                    continue;
+                }
+                let existing;
+                try {
+                    existing = resolveSidePromptHistory(lore.data, getSidePromptHistory(runItem.tpl, runItem.runtimeMacros, ['scoreboard', 'plotpoints', 'tracker'])).latest;
+                } catch (err) {
+                    if (!reportSidePromptHistoryConflict(err, runItem.name)) throw err;
+                    conflictedItemIds.add(runItem.item.id);
+                    continue;
+                }
+                const lastMsgId = getSidePromptLastMessageId(runItem.tpl, existing);
+                earliestLastMsgId = earliestLastMsgId === null ? lastMsgId : Math.min(earliestLastMsgId, lastMsgId);
+            }
+
+            const start = Math.max(0, (earliestLastMsgId ?? getHighestProcessedMessageBaseline()) + 1);
+            const cap = 200;
+            const boundedStart = Math.max(start, currentLast - cap + 1);
+            try {
+                compiled = await compileRange(boundedStart, currentLast);
+            } catch (err) {
+                toastr.error(translate('Failed to compile messages for /sloth_mb-sideprompt-set', 'sloth_mb_Toast_FailedToCompileSetMessages'), 'STMemoryBooks');
+                return '';
+            }
+        }
+
+        const defaultOverrides = resolveSidePromptConnection(null);
+        const refreshEditor = extension_settings?.sloth_mb?.moduleSettings?.refreshEditor !== false;
+        const showNotifications = extension_settings?.sloth_mb?.moduleSettings?.showNotifications !== false;
+        let okCount = 0;
+        let failCount = 0;
+
+        if (areStmbJobsEnabled()) {
+            ensureSidePromptJobExecutorRegistered();
+            let queued = 0;
+            for (const runItem of runItems) {
+                if (conflictedItemIds.has(runItem.item.id)) continue;
+                const tpl = runItem.tpl;
+                let lore = loreByItemId.get(runItem.item.id);
+                try {
+                    if (!lore) {
+                        lore = await resolveSidePromptLorebook(tpl);
+                    }
+                    const prepared = await prepareSidePromptRun({
+                        tpl,
+                        loreData: lore.data,
+                        compiledScene: compiled,
+                        defaultOverrides,
+                        fallbackKinds: ['scoreboard', 'plotpoints', 'tracker'],
+                        runtimeMacros: runItem.runtimeMacros,
+                    });
+                    enqueueStmbJob(buildSidePromptJob({
+                        tpl,
+                        lore,
+                        compiledScene: compiled,
+                        prepared,
+                        runtimeMacros: runItem.runtimeMacros,
+                        trigger: options?.macroMode ? 'macroset' : 'sideprompt-set',
+                        setMeta: { setKey: set.key, setName: set.name, itemId: runItem.item?.id || '' },
+                    }));
+                    queued++;
+                } catch (err) {
+                    failCount++;
+                    if (reportSidePromptHistoryConflict(err, runItem.name)) continue;
+                    console.error('🦥 STMemoryBooks', `${MODULE_NAME}: side prompt set item queueing failed:`, err);
+                    toastr.error(__st_t_tag`SidePrompt "${runItem.name}" failed: ${formatSlothException(err)}`, 'STMemoryBooks');
+                }
+            }
+            if (queued > 0 && showNotifications) {
+                toastr.info(__st_t_tag`Side prompt set "${set.name}" queued: ${queued}.`, 'STMemoryBooks');
+            }
+            return '';
+        }
+
+        for (const runItem of runItems) {
+            if (conflictedItemIds.has(runItem.item.id)) continue;
+            const tpl = runItem.tpl;
+            let lore = loreByItemId.get(runItem.item.id);
+            try {
+                throwIfStmbStopped(runEpoch);
+                if (!lore) {
+                    lore = await resolveSidePromptLorebook(tpl);
+                }
+                const prepared = await prepareSidePromptRun({
+                    tpl,
+                    loreData: lore.data,
+                    compiledScene: compiled,
+                    defaultOverrides,
+                    fallbackKinds: ['scoreboard', 'plotpoints', 'tracker'],
+                    runtimeMacros: runItem.runtimeMacros,
+                });
+
+                console.log('🦥 STMemoryBooks', `${MODULE_NAME}: SidePrompt attempt`, {
+                    trigger: options?.macroMode ? 'macroset' : 'sideprompt-set',
+                    set: set.name,
+                    name: runItem.name,
+                    key: tpl.key,
+                    rangeProvided: !!parsed.range,
+                    api: prepared.conn.api,
+                    model: prepared.conn.model,
+                });
+
+                let resultText = await runSidePromptAttempt({
+                    taskLabel: `SidePrompt:set:${set.key}:${tpl?.key || tpl?.name || 'unknown'}`,
+                    finalPrompt: prepared.finalPrompt,
+                    conn: prepared.conn,
+                    runEpoch,
+                });
+                throwIfStmbStopped(runEpoch);
+                if (!ensureSidePromptTextNotBlank(resultText, tpl, options?.macroMode ? 'macroset' : 'sideprompt-set')) {
+                    failCount++;
+                    continue;
+                }
+
+                const previewResult = await resolveSidePromptPreview({
+                    tpl,
+                    initialText: resultText,
+                    finalPrompt: prepared.finalPrompt,
+                    conn: prepared.conn,
+                    compiledScene: compiled,
+                    runEpoch,
+                    unifiedTitle: prepared.unifiedTitle,
+                    retryTaskLabel: `SidePrompt:set:retry:${set.key}:${tpl?.key || tpl?.name || 'unknown'}`,
+                });
+                if (!previewResult.approved) {
+                    failCount++;
+                    continue;
+                }
+                resultText = previewResult.text;
+                if (!ensureSidePromptTextNotBlank(resultText, tpl, options?.macroMode ? 'macroset' : 'sideprompt-set')) {
+                    failCount++;
+                    continue;
+                }
+
+                const lbs = getEffectiveLorebookSettingsForTemplate(tpl);
+                const { defaults, entryOverrides } = makeUpsertParamsFromLorebook(lbs, runItem.runtimeMacros);
+                const endId = compiled?.metadata?.sceneEnd ?? currentLast;
+                await withFreshSidePromptLorebook(lore.name, fresh => upsertLorebookEntryByTitle(lore.name, fresh, prepared.unifiedTitle, resultText, {
+                    defaults,
+                    entryOverrides,
+                    sidePromptHistory: prepared.sidePromptHistory,
+                    metadataUpdates: {
+                        [`STMB_sp_${tpl.key}_lastMsgId`]: endId,
+                        [`STMB_sp_${tpl.key}_lastRunAt`]: new Date().toISOString(),
+                        STMB_tracker_lastMsgId: endId,
+                        STMB_tracker_lastRunAt: new Date().toISOString(),
+                    },
+                    metadataFactory: createSidePromptRegenerationMetadataFactory(
+                        tpl,
+                        prepared.prior,
+                        compiled,
+                        runItem.runtimeMacros,
+                    ),
+                    refreshEditor,
+                }));
+                okCount++;
+                if (showNotifications) {
+                    toastr.success(__st_t_tag`SidePrompt "${runItem.name}" updated.`, 'STMemoryBooks');
+                }
+            } catch (err) {
+                if (isStmbStopError(err)) return '';
+                failCount++;
+                if (reportSidePromptHistoryConflict(err, runItem.name)) continue;
+                console.error('🦥 STMemoryBooks', `${MODULE_NAME}: side prompt set item failed:`, err);
+                toastr.error(__st_t_tag`SidePrompt "${runItem.name}" failed: ${formatSlothException(err)}`, 'STMemoryBooks');
+            }
+        }
+
+        if (showNotifications) {
+            if (failCount === 0) {
+                toastr.info(__st_t_tag`Side prompt set "${set.name}" complete: ${okCount} succeeded.`, 'STMemoryBooks');
+            } else {
+                toastr.warning(__st_t_tag`Side prompt set "${set.name}" complete: ${okCount} succeeded, ${failCount} failed.`, 'STMemoryBooks');
+            }
+        }
+
+        return '';
+    } catch (outer) {
+        if (isStmbStopError(outer)) return '';
+        console.error('🦥 STMemoryBooks', `${MODULE_NAME}: /sloth_mb-sideprompt-set failed:`, outer);
+        return '';
+    } finally {
+        parentTask.finish();
+    }
+}
+
+import { slothToastr as toastr, formatSlothException } from './sloth-notifications.js';
