@@ -313,4 +313,4 @@ export function mountSlothDebugPanel(host,log,{getPopup,getLocale,beforeOpen}={}
     return button;
 }
 
-export const slothDebug = createSlothDebugLog("Memory Books", "9.5.0-ambasa.107");
+export const slothDebug = createSlothDebugLog("Memory Books", "9.5.0-ambasa.108");

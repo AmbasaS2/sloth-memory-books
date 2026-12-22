@@ -7,6 +7,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.108
+
+- Skip the startup extension inventory check when legacy settings differ from the current settings.
+
 ## 9.5.0-ambasa.107
 
 - Initialize legacy chat metadata from the loaded chat without a separate chat save or read. Normal chat saves persist the independent copy.
