@@ -7,6 +7,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.106
+
+- Remove only legacy extension settings whose live and saved copies match exactly; leave differing or unverified values intact. Keep the legacy key whenever the upstream extension is installed or its absence cannot be verified.
+
 ## 9.5.0-ambasa.105
 
 - Show collection-review translation request progress in one updated notice and render each completed translation in place, retaining successful previews if a later request fails.
