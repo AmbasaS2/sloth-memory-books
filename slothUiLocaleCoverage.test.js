@@ -250,3 +250,13 @@ test('inline Side Prompt controls are localized with matching tracker placeholde
         }
     }
 });
+
+test('all Korean UI catalog keys are present in each supported non-English locale', () => {
+    const uiKeys = Object.keys(reference).filter(key => key !== 'sloth_mb_SummaryPrompt_GroupChatConsolidation');
+    for (const locale of locales) {
+        const translated = readLocale(locale);
+        for (const key of uiKeys) {
+            assert.ok(typeof translated[key] === 'string' && translated[key].trim(), locale + ': ' + key);
+        }
+    }
+});
