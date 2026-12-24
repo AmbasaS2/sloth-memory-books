@@ -253,17 +253,22 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     raw.events.forEach((row,i)=>add(row,i,false));
     (raw.deferred??[]).forEach((row,i)=>add(row,raw.events.length+i,true));
     events.sort((a,b)=>a.end-b.end);scenes.sort((a,b)=>a.end-b.end);
-    // A validated completed Scene owns its source for collection progress.
-    // Open incidents keep their original references for continuation and Hide
-    // protection, but overlapping references must not requeue saved memories.
-    const openIds=new Set(deferred.flatMap(row=>row.messageIds));
+    // A completed Scene owns its source for collection progress. A fully
+    // covered interior incident is not an active tail merely because the AI
+    // also returned it as deferred. Keep genuinely uncovered evidence and
+    // a shared incident that extends to the current source boundary.
     const covered=new Set();
     for(const scene of scenes){
         scene.collectedRanges=collectionRanges(scene.messageIds);
         for(const id of scene.messageIds)covered.add(id);
     }
+    // The last exchange can span two original messages, including a final
+    // reply that is also assigned to a completed incident.
+    const boundary=sourceIds.at(-2)??sourceIds.at(-1);
+    const activeDeferred=deferred.filter(row=>row.end>=boundary||row.messageIds.some(id=>!covered.has(id)));
+    const openIds=new Set(activeDeferred.flatMap(row=>row.messageIds));
     const pending=sourceIds.filter(id=>!covered.has(id));
-    return {plan:{events,deferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
+    return {plan:{events,deferred:activeDeferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
         scenes,skippedScenes:0,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
         unclassifiedRanges:collectionRanges(pending.filter(id=>!openIds.has(id)))};
 }

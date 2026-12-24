@@ -208,7 +208,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
     }
     check();
     let cursor=0,limit=rejection?smaller(messages.length,rejection):SLOTH_SOURCE_WINDOW_MESSAGES,state=initialState,carry=[],rounds=0;
-    const scenes=[],held=[],changesByUid=new Map(),unclassified=new Set(),parkedOpen=new Set();
+    const scenes=[],held=[],changesByUid=new Map(),unclassified=new Set(),parkedOpen=new Set(),earlierCovered=new Set();
     let inputTokens=0,inputTokensExact=true,reviewFailed=false,skippedScenes=0,skippedNexusEdits=0,sceneProposed=0,nexusProposed=0;
     const sourceIds=messages.map(m=>m.id);
     while(cursor<messages.length) {
@@ -256,14 +256,21 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
         // Carry forward explicitly open incidents, plus earlier open source not yet covered.
         // Ordinary omitted source remains pending and is never falsely marked collected.
         const covered=coveredIds(result.scenes);
-        const open=new Set((result.plan?.deferred??[]).flatMap(event=>event.messageIds??[]));
+        const boundary=window.at(-2)?.id??window.at(-1)?.id;
+        const open=new Set(),retiredOpen=new Set();
+        for(const event of result.plan?.deferred??[]){
+            const ids=event.messageIds??[];
+            const active=ids.some(id=>id>=boundary||!covered.has(id)&&!earlierCovered.has(id));
+            for(const id of ids)(active?open:retiredOpen).add(id);
+        }
         const assigned=new Set([...covered,...open,...result.scenes.flatMap(scene=>scene.messageIds??[])]);
         for(const m of window){
             if(assigned.has(m.id))unclassified.delete(m.id);
             else unclassified.add(m.id);
         }
         const priorCarry=new Set(carry.map(m=>m.id));
-        const nextCarry=window.filter(m=>open.has(m.id)||(priorCarry.has(m.id)&&!covered.has(m.id)));
+        const nextCarry=window.filter(m=>open.has(m.id)||(priorCarry.has(m.id)&&!covered.has(m.id)&&!retiredOpen.has(m.id)));
+        for(const id of covered)earlierCovered.add(id);
         const staged=advance(state,result);
         state=staged.state;
         if(staged.held)held.push(...staged.held);
@@ -285,10 +292,9 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
         if(carry.length)plan=[];
     }
     check();
-    // The completed coverage remains valid even if an independent incident
-    // sharing that source is still open. Keep unresolved source visible instead
-    // of subtracting it from the saved collection receipt.
-    const covered=coveredIds(scenes);
+    // A parked incident did not fit into a later window and could not be
+    // reconsidered safely. Preserve it rather than assuming completion.
+    const covered=earlierCovered;
     const openIds=new Set([...carry.map(m=>m.id),...parkedOpen]);
     const openRanges=slothSourceRanges([...openIds].sort((a,b)=>a-b));
     scenes.sort((a,b)=>a.end-b.end||a.start-b.start);

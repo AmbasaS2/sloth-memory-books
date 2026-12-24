@@ -5,6 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {normalizeSlothMaxResponseTokens,getSlothMaxResponseTokens,slothOutputLimitSuspected,DEFAULT_SLOTH_MAX_RESPONSE_TOKENS} from './slothOutputBudget.js';
 import {createSlothExceptionFormatter} from './sloth-notification-policy.js';
 import {parseWholeSlothCollection} from './slothSingleRecovery.js';
+import {parseWorkshopTranslationPreview,parseWorkshopPlainTranslation} from './slothWorkshopResponse.js';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const section=(src,a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert.ok(i>=0&&j>i);return src.slice(i,j);};
@@ -57,7 +58,9 @@ function requestFixture({full={},text='{"events":[],"edits":[]}',tokens,failBudg
     });
     const s={moduleSettings:{maxTokens:4000,...(tokens===undefined?{}:{slothMaxResponseTokens:tokens})}};
     return {states,requests,run:()=>actual({},s,null,true,()=>{},()=>{},null,(_phase,key)=>states.push(key))('source','Single collection',parseWholeSlothCollection),
-        runTranslation:()=>actual({},s,null,true)('source','Workshop draft translation',value=>JSON.parse(value),['source'],()=>states.push('translation request'))};
+        runTranslation:()=>actual({},s,null,true)('source','Workshop draft translation',value=>JSON.parse(value),['source'],()=>states.push('translation request')),
+        runPreview:()=>actual({},s,null,true)('source','Workshop draft translation',parseWorkshopTranslationPreview,['source'],()=>states.push('translation request'),{recoverTranslationPreview:true}),
+        runPlain:()=>actual({},s,null,true)('source','Workshop draft translation',parseWorkshopPlainTranslation,['source'],undefined,{plainTranslationFallback:true})};
 }
 test('whole collection publishes waiting only after preflight, then processing after response; sends one 20k request',async()=>{
     const f=requestFixture({full:{usage:{completion_tokens:4000},choices:[{finish_reason:'stop'}]}});
@@ -129,4 +132,15 @@ test('Sloth-specific setting, preflight cap, scoped bold weights and all 11 tran
     const locales=readdirSync(new URL('./locales',import.meta.url)).filter(x=>x.endsWith('.json')&&!x.startsWith('en'));
     assert.equal(locales.length,11);
     for(const file of locales){const d=JSON.parse(read('./locales/'+file));for(const key of keys)assert.ok(d['sloth_mb_'+key]?.trim(),file+' '+key);}
+});
+
+test('only grouped preview recovers whole mapped fields from provider-confirmed truncated output',async()=>{
+    const f=requestFixture({full:{choices:[{finish_reason:'length'}]},text:'{"translations":[{"id":1,"text":"complete"},{"id":2,"text":"cut'});
+    const preview=await f.runPreview();
+    assert.equal(preview.translations.length,1);
+    assert.equal(preview.translations[0].text,'complete');
+    await assert.rejects(f.runTranslation(),{code:'STMB_SLOTH_OUTPUT_TRUNCATED'});
+    await assert.rejects(f.runPlain(),{code:'STMB_SLOTH_OUTPUT_TRUNCATED'});
+    const suspect=requestFixture({tokens:4000,full:{usage:{completion_tokens:4000}},text:'possibly partial'});
+    await assert.rejects(suspect.runPlain(),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
 });

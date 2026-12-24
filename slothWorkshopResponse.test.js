@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {parseWorkshopObject} from './slothWorkshopResponse.js';
+import {parseWorkshopObject,parseWorkshopTranslationPreview,parseWorkshopPlainTranslation} from './slothWorkshopResponse.js';
 import {parseCompleteSlothObject} from './slothSingleRecovery.js';
 import {createSlothDebugLog} from './slothDebug.mjs';
 import {slothOutputLimitSuspected} from './slothOutputBudget.js';
@@ -109,4 +109,22 @@ test('normalize field spelling and presentation only for the active Workshop tas
     assert.equal(parseWorkshopObject('{possible:true,content:"first\nsecond",}', 'Combined Scene draft').content,'first\nsecond');
     assert.throws(()=>parseWorkshopObject('{"possible":true,"content":"unfinished','Combined Scene draft'));
     assert.throws(()=>read('Combined Scene draft',{content:'one',body:'two'}));
+});
+
+test('read-only translation salvages complete rows from broken or truncated JSON, never unfinished prose',()=>{
+    const phase='Workshop draft translation';
+    const cut='<think>{"translations":[{"id":9,"text":"reasoning"}]}</think> [Result] {"translations":[{"id":"1","translation":"first"}, {"id":2,"text":"second"}, {"id":3,"text":"unfinished';
+    assert.throws(()=>parseWorkshopObject(cut,phase));
+    assert.deepEqual(parseWorkshopTranslationPreview(cut,phase).translations.map(x=>[x.id,x.text]),[[1,'first'],[2,'second']]);
+    const malformed='{"translations":[{"id":1,"text":"one"},{"id":2,"text":broken},{"id":3,"text":"three"}]}';
+    assert.deepEqual(parseWorkshopTranslationPreview(malformed,phase).translations.map(x=>x.id),[1,3]);
+    assert.deepEqual(parseWorkshopTranslationPreview('[{"id":1,"text":"one"},{"id":2,"text":"cut',phase).translations.map(x=>x.id),[1]);
+    assert.throws(()=>parseWorkshopTranslationPreview('<think>'+cut.slice(cut.indexOf('[Result]')),phase));
+    assert.throws(()=>parseWorkshopTranslationPreview('{"translations":[{"id":1,"text":"cut',phase));
+    const full={choices:[{message:{content:[{type:'reasoning',text:'{"translations":[{"id":9,"text":"bad"}]}'},{type:'output_text',text:'{"translations":[{"id":1,"text":"valid"},'}]}}]};
+    assert.deepEqual(parseWorkshopTranslationPreview('flattened',phase,full).translations.map(x=>x.id),[1]);
+    assert.equal(parseWorkshopPlainTranslation('<think>private</think>translated text',phase),'translated text');
+    assert.equal(parseWorkshopPlainTranslation('{"translations":[{"id":1,"text":"one"}]}',phase),'one');
+    assert.throws(()=>parseWorkshopPlainTranslation('<think>unfinished',phase));
+    assert.throws(()=>parseWorkshopPlainTranslation('{"translations":[{"id":2,"text":"wrong"}]}',phase));
 });

@@ -1,5 +1,5 @@
 import { renderPromptBlocks, hasCustomPromptBlockOrder } from './promptBlockOrder.js';
-import {parseWorkshopObject} from './slothWorkshopResponse.js';
+import {parseWorkshopObject,parseWorkshopTranslationPreview,parseWorkshopPlainTranslation} from './slothWorkshopResponse.js';
 import {storedSceneCatalog,validateStoredMergeCandidates,validateStoredSplitDraft} from './nexusWorkshopSceneEdit.js';
 // Copyright (C) 2026 AmbasaS2
 // SPDX-License-Identifier: AGPL-3.0-only
@@ -8,7 +8,7 @@ import { requestCompletion, assertProviderDidNotTruncate } from './stmemory.js';
 import { getSlothMaxResponseTokens, slothOutputLimitSuspected } from './slothOutputBudget.js';
 import { buildSideDraftTranslationPrompt, buildWorkshopDraftTranslationPrompt } from './slothSideDraftTranslation.js';
 import { buildWorkshopReverseTranslationPrompt } from './slothWorkshopEditor.js';
-import { estimateWorkshopTranslationOutput, requestSlothWorkshopTranslationParts, validateSlothWorkshopTranslations } from './slothWorkshopDraftTranslation.js';
+import { estimateWorkshopTranslationOutput, requestSlothWorkshopTranslationParts, recoverSlothWorkshopTranslationParts, validateSlothWorkshopTranslations } from './slothWorkshopDraftTranslation.js';
 import { getCurrentApiInfo, getUIModelSettings, normalizeCompletionSource,
     resolveEffectiveConnectionFromProfile } from './utils.js';
 import { oai_settings, model_list } from '../../../openai.js';
@@ -151,7 +151,7 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
         const { nanogpt_provider, nanogpt_payg_override, reasoning_effort } = oai_settings;
         Object.assign(extra, { nanogpt_provider, nanogpt_payg_override, reasoning_effort });
     }
-    return async (prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest)=>{
+    return async (prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest,{recoverTranslationPreview=false,plainTranslationFallback=false}={})=>{
         if(signal?.aborted)throw new Error('Collection cancelled.');
         let estimate=null;
         const workshop=phase.startsWith('Workshop Scene')||['Workshop keywords','Nexus health review','Memory revision',
@@ -206,7 +206,11 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
             diagnostic.outputTokens=usage?.completion_tokens??usage?.output_tokens;
             diagnostic.model=full?.model??connection.model;
         }
-        if(workshop||['Single collection','Summary review','Side draft translation','Workshop draft translation'].includes(phase))assertProviderDidNotTruncate(full,text,true);
+        // Completed independent preview rows can survive a truncated envelope;
+        // every write-capable or plain-text path still rejects truncation.
+        if(!recoverTranslationPreview&&(workshop||['Single collection','Summary review','Side draft translation','Workshop draft translation'].includes(phase)))assertProviderDidNotTruncate(full,text,true);
+        if(plainTranslationFallback&&slothOutputLimitSuspected(full,estimate?.output??max))
+            throw Object.assign(new Error('The plain translation reached the requested output limit.'),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
         onUsage(full?.usage,phase,estimate);
         try {
             if((workshop||phase==='Workshop draft translation')&&parse===parseStrictJSON){
@@ -214,8 +218,8 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
                 if(diagnostic)diagnostic.phase='review';
                 return value;
             }
-            if(typeof text!=='string'||!text.trim())throw Object.assign(new Error('AI returned no usable text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
-            return parse(text,phase);
+            if(!recoverTranslationPreview&&!plainTranslationFallback&&(typeof text!=='string'||!text.trim()))throw Object.assign(new Error('AI returned no usable text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
+            return recoverTranslationPreview||plainTranslationFallback?parse(text,phase,full):parse(text,phase);
         }catch(error){
             if(['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_EXTRACTION'].includes(error?.code)&&slothOutputLimitSuspected(full,estimate?.output??max))
                 throw Object.assign(new Error('The unusable response reached the requested output limit.',{cause:error}),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
@@ -837,6 +841,7 @@ export async function composeWholeSlothCollection(options) {
         preset.boundedWriting ? 'Return one row per causal incident. A completed row contains its own concise Scene and Result; an open row has complete:false and no invented outcome. Preserve real inclusive source IDs and separate independent incidents; shared boundary messages can support distinct incidents. A completed action with an unresolved future consequence remains a completed incident; retain the future condition, do not defer the whole completed incident. An independent open incident may share only the source IDs it actually needs; do not reclassify an entire completed episode or subdivide the same incident merely because a source window ends. Honor the selected per-memory writing ceiling as well as the overall JSON budget.' : 'Return one row per causal incident in events. Complete events contain their own Scene and Result. Open incidents have complete:false; leave their outcome pending. Use inclusive source ranges with real original IDs. Shared boundary messages are allowed only when they support genuinely distinct incidents. An action that has completed is not unfinished simply because its consequences continue; retain those consequences in its memory. Use only the necessary source IDs for an independent open incident, not the entire completed episode. Do not duplicate or subdivide the same incident merely because a source window ends. Keep all essential details and return complete JSON within the output budget.',
         preset.boundedWriting ? 'Use assigned original messages as Scene evidence, preserve source-supported facts under the selected style. Character cards and earlier memories are reference only. Keep significant quantities with their original units and actors. Validate new Nexus claims against the source directly; do not infer them from a summarized Scene. Nexus may preserve its existing inventory independently.' : 'Use only the assigned original messages as evidence for each Scene. Existing memories and the character card are disambiguation and continuity context, not source material. Prioritize consequential actions, responses and choices over incidental detail: preserve prior notice, consent or refusal, each person’s decision and responsibility, and the specific act acknowledged in an apology with its actual response. Retain distinctive dialogue and source-grounded emotional texture. For every number or frequency that matters, keep its original unit, counted action or object and speaker; use the same source-supported wording in Scene, Result and Nexus. A thousand occasions is not a thousand objects. Check new or changed Nexus claims directly against the source, rather than deriving them from a paraphrased Scene. Unchanged facts may be faithfully relocated from the supplied Nexus inventory without treating old memories as new source events.',
         preset.boundedWriting ? 'Write Scene in the selected archival style and word budget. Record changes, not the source’s narrative sequence of minor actions. Preserve each independent incident and its actual ending. Result is brief; do not repeat it in Scene.' : 'Write Scene in connected past-tense prose. Use blank lines between meaningful local arcs or changes of time, purpose or viewpoint. Unless the selected writing instructions give a different length, aim for roughly 80–150 English words for a simple incident, 150–300 for a substantial one, and up to about 400 for a complex one. These are flexible targets, not minimums or hard limits. Use less when sufficient and more when indispensable facts require it. Never split or omit an incident merely to fit a target. Cut repeated exchanges, decoration and routine movement first. Result is one concise sentence.',
+        'Before marking an incident unfinished, read the later source turns and check whether the immediate action already ended. An earlier completed exchange, ongoing relationship, promise, future task, or unanswered background question is not an active unfinished scene. Archive its observed action and current state in a completed Scene or Nexus; never invent an outcome. Reserve deferred ranges for genuinely unfinished actions requiring continuation at the current source boundary, or independent source evidence that cannot yet be collected. Do not repeat fully covered interior ranges as deferred.',
         SCENE_KEYWORD_GUIDANCE,
         ], ['additionalContext','Character context (reference only): '+characterContext],
         ['previousMemories',(useBuiltInWriting
@@ -1323,17 +1328,28 @@ export async function translateSlothSideDraft({source,locale,profile,settings,si
 }
 
 
-// Explicit grouped preview. Capacity rejection can split fields before sending;
-// a paid failed response is never retried automatically.
+// Explicit grouped preview. Locally recover complete mappings, correct missing
+// fields only, then use a bounded single-field fallback. Saved originals and
+// the reverse-edit path never consume partially recovered translations.
 export async function translateSlothWorkshopDrafts({sources,locale,profile,settings,signal,verifyOrigin=()=>{},onTranslated,allowPartial=false,onRequest}){
     verifyOrigin();
     const ask=requester(profile,settings,signal,true,()=>{},verifyOrigin);
-    return requestSlothWorkshopTranslationParts(sources,async parts=>{
-        verifyOrigin();
-        const raw=await ask(buildWorkshopDraftTranslationPrompt(parts,locale),'Workshop draft translation',parseStrictJSON,parts,onRequest);
-        signal?.throwIfAborted();verifyOrigin();
-        return validateSlothWorkshopTranslations(raw,parts.length,allowPartial);
-    },signal,onTranslated);
+    return recoverSlothWorkshopTranslationParts(sources,{
+        signal,onTranslated,allowPartial,
+        request:async(parts,correction)=>{
+            verifyOrigin();
+            const prompt=buildWorkshopDraftTranslationPrompt(parts,locale,correction);
+            const raw=await ask(prompt,'Workshop draft translation',parseWorkshopTranslationPreview,parts,onRequest,{recoverTranslationPreview:true});
+            signal?.throwIfAborted();verifyOrigin();
+            return validateSlothWorkshopTranslations(raw,parts.length,true);
+        },
+        requestSingle:async source=>{
+            verifyOrigin();
+            const value=await ask(buildSideDraftTranslationPrompt(source,locale),'Workshop draft translation',parseWorkshopPlainTranslation,[source],onRequest,{plainTranslationFallback:true});
+            signal?.throwIfAborted();verifyOrigin();
+            return value;
+        },
+    });
 }
 
 

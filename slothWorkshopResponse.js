@@ -199,9 +199,55 @@ function match(value,phase){
     return null;
 }
 
+// Only an explicitly requested, read-only translation preview may preserve
+// whole independent rows when the enclosing JSON was malformed or cut off.
+// Stop at an ambiguous boundary; never complete a string or infer an ID.
+function completeTranslationRows(source){
+    const header=/^(?:\{\s*(?:"translations"|translations)\s*:\s*)?\[/i.exec(source);
+    if(!header)return null;
+    const translations=[];
+    let pos=header[0].length;
+    while(pos<source.length){
+        while(/\s/.test(source[pos]))pos++;
+        if(source[pos]!=='{')break;
+        const end=objectEnd(source,pos);
+        if(end<0)break;
+        try{translations.push(readValue(source.slice(pos,end)));}catch{/* A damaged row is not accepted. */}
+        pos=end;
+        while(/\s/.test(source[pos]))pos++;
+        if(source[pos++]!==',')break;
+    }
+    return translations.length?normalize({translations},'Workshop draft translation'):null;
+}
+
+export function parseWorkshopTranslationPreview(raw,phase,full){
+    return parseWorkshopObject(raw,phase,full,{recoverTranslations:true});
+}
+
+// A last-resort, single-field request uses the answer channel, never reasoning.
+// A JSON answer is still handled as a mapping; plain output is accepted only
+// when the provider finished the response (checked by the caller).
+export function parseWorkshopPlainTranslation(raw,phase,full){
+    let input=answerText(raw,full).trim();
+    while(/^<(think|analysis|reasoning)\b/i.test(input)){
+        const tag=/^<(think|analysis|reasoning)\b[^>]*>/i.exec(input);
+        const end=tag&&new RegExp('</'+tag[1]+'>','i').exec(input.slice(tag[0].length));
+        if(!end)return fail('WORKSHOP_INCOMPLETE');
+        input=input.slice(tag[0].length+end.index+end[0].length).trim();
+    }
+    if(!input||/^<\/(think|analysis|reasoning)>/i.test(input))return fail('EMPTY_RESPONSE');
+    if(/^(?:```(?:json)?\s*)?(?:\{\s*(?:"translations"|translations)\s*:|\[\s*\{\s*"id"\s*:)/i.test(input)){
+        const rows=parseWorkshopObject(input,'Workshop draft translation').translations;
+        if(rows.length!==1||rows[0]?.id!==1||typeof rows[0]?.text!=='string')return fail('WORKSHOP_SCHEMA');
+        return rows[0].text;
+    }
+    return input;
+}
+
 // Scan complete top-level values. Skip markup and examples with unrelated
 // schemas. Quoted strings inside a value are opaque, including literal tags.
-export function parseWorkshopObject(raw,phase,full){
+export function parseWorkshopObject(raw,phase,full,{recoverTranslations=false}={}){
+    recoverTranslations=recoverTranslations&&phase==='Workshop draft translation';
     const input=answerText(raw,full).trim();
     if(!input)return fail('EMPTY_RESPONSE');
     if(input.startsWith('"')&&input.endsWith('"')){
@@ -236,6 +282,11 @@ export function parseWorkshopObject(raw,phase,full){
         }
         if(end<0){
             const body=input.slice(start);
+            const recovered=recoverTranslations&&completeTranslationRows(body);
+            if(recovered){
+                if(found)return fail('WORKSHOP_EXTRACTION');
+                return recovered;
+            }
             const lines=/^\{\s*"candidates"\s*:\s*\[[^\S\n]*\n(?:[ \t]*\{[^\n]*\}[ \t]*,?[ \t]*\r?\n)+[ \t]*\]\s*\}/.exec(body);
             const partial=lines&&discoveryRows(lines[0],phase);
             if(partial){
@@ -256,6 +307,14 @@ export function parseWorkshopObject(raw,phase,full){
         let value;
         try{value=readValue(source);}catch{
             value=discoveryRows(source,phase);
+            if(!value&&recoverTranslations){
+                const recovered=completeTranslationRows(source);
+                if(recovered){
+                    if(found)return fail('WORKSHOP_EXTRACTION');
+                    found=recovered;
+                    continue;
+                }
+            }
             if(!value){issue='MALFORMED_JSON';continue;}
         }
         const result=match(value,phase);

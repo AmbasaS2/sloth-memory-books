@@ -33,9 +33,9 @@ In Memory Workshop, merge/split reviews offer **Remove original entries (keep un
 
 기억 정비소의 병합·분할 검토에서 **원본 엔트리 삭제 (되돌리기 유지)**를 선택할 수 있습니다. **정비소 원본 정리**는 이미 쌓인 교체 원본을 정리하며, 직접 비활성화한 엔트리와 보호된 엔트리는 삭제하지 않습니다. 수집 범위는 별도로 보존하고 복구 기록을 저장한 경우에만 삭제합니다.
 
-In collection review, translations appear as each request completes. The request count updates while translating; saving always uses the original text. Identical save/hide and unfinished/uncollected ranges are shown together.
+In collection review, valid translations appear as each request completes. Missing or invalid fields are corrected separately, with a bounded single-field fallback; any remaining failures retain their originals. The request count updates while translating; saving always uses the original text. Fully collected interior ranges are not retained as unfinished merely because the AI also deferred them; uncovered and genuinely unfinished boundary evidence stays protected. Identical save/hide and unfinished/uncollected ranges are shown together.
 
-수집 내용 확인에서 번역 요청이 완료된 항목부터 표시합니다. 번역 중에는 요청 회차가 갱신되며 저장에는 원문이 사용됩니다. 저장과 숨김 범위, 미수집과 미완결 범위가 같으면 합쳐서 표시합니다.
+수집 내용 확인에서 정상 번역된 항목부터 표시합니다. 누락되거나 형식이 잘못된 항목만 교정하고, 필요한 경우 제한된 횟수로 개별 번역합니다. 끝까지 실패한 항목은 원문을 유지합니다. 번역 중에는 요청 회차가 갱신되며 저장에는 원문이 사용됩니다. 이미 수집된 중간 범위가 중복으로 미완결 판정되면 이를 제외하되, 미수집 메시지와 실제로 진행 중인 마지막 사건의 원문은 보호합니다. 저장과 숨김 범위, 미수집과 미완결 범위가 같으면 합쳐서 표시합니다.
 
 Report bugs with the Debug logs button in advanced settings. 오류 제보 시 고급 설정의 디버그 로그를 복사해 주세요.
 

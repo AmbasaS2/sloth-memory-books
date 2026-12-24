@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {getSlothHideRanges} from './nexusCollectionPolicy.js';
 import {parseSingleSlothCollectionDraft,normalizeSingleSlothPlan,finalizeSingleSlothScenes,sameSlothDraftBinding,canReplaySlothPartial,joinSlothRecoveryScenes,buildSlothPendingDraft} from './slothSingleRecovery.js';
 
 const event=(segments,title='Letter')=>({title,complete:true,segments,scene:'She read the letter.',result:'The letter was read.',timeline:'Unknown'});
@@ -289,9 +290,9 @@ test('live collection records complete Scenes while protecting explicitly open s
     assert.equal(out.scenes.length,2);
     assert.deepEqual(out.scenes.map(s=>s.segments),[[[0,3]],[[3,4]]]);
     assert.deepEqual(out.scenes.map(s=>s.collectedRanges),[[[0,3]],[[3,4]]]);
-    assert.deepEqual(out.plan.deferred.map(row=>row.segments),[[[2,3]],[[4,5]]]);
+    assert.deepEqual(out.plan.deferred.map(row=>row.segments),[[[4,5]]]);
     assert.deepEqual(out.pendingRanges,[[5,5]]);
-    assert.deepEqual(out.openRanges,[[2,5]]);
+    assert.deepEqual(out.openRanges,[[4,5]]);
     assert.deepEqual(out.unclassifiedRanges,[]);
     assert.equal(out.plan.fullyCollected,false);
     assert.deepEqual(raw.deferred[0].segments,[[4,5]]);
@@ -303,7 +304,7 @@ test('live collection records complete Scenes while protecting explicitly open s
     const sparse=prepareWholeSlothScenes({events:[event([[0,2],[5,6]]),open([[1,1],[5,5]])]},[0,1,2,5,6,8]);
     assert.deepEqual(sparse.scenes[0].collectedRanges,[[0,2],[5,6]]);
     assert.deepEqual(sparse.pendingRanges,[[8,8]]);
-    assert.deepEqual(sparse.openRanges,[[1,1],[5,5]]);
+    assert.deepEqual(sparse.openRanges,[]);
     assert.deepEqual(sparse.unclassifiedRanges,[[8,8]]);
 });
 
@@ -337,4 +338,24 @@ test('collection prose handling cannot promote inner objects or resolve conflict
         '{"events":[{"scene":"incomplete"},'+raw,'[12, 18] '+raw+' [done] {"events":[{}]}',
         raw+' [note] {"events":[','[label <think>'+raw,'[12,18]',
     ])assert.throws(()=>parseCompleteSlothObject(body),{code:'STMB_SLOTH_MALFORMED_JSON'});
+});
+
+test('fully collected interior overlap does not leave a hole in Hide or requeue a memory',()=>{
+    const ids=Array.from({length:42},(_,id)=>id);
+    const raw={events:[event([[0,20]]),event([[21,41]],'Visit'),open([[12,13]])]};
+    const result=prepareWholeSlothScenes(raw,ids);
+    assert.deepEqual(result.openRanges,[]);
+    assert.deepEqual(result.pendingRanges,[]);
+    assert.deepEqual(result.unclassifiedRanges,[]);
+    assert.equal(result.plan.fullyCollected,true);
+    assert.deepEqual(result.plan.deferred,[]);
+    const messages=ids.map(id=>({id,mes:'Message '+id}));
+    assert.deepEqual(getSlothHideRanges(result.scenes,messages,0,result.openRanges),[[0,41]]);
+    const uncovered=prepareWholeSlothScenes({events:[event([[0,11],[14,41]]),open([[12,13]])]},ids);
+    assert.deepEqual(uncovered.openRanges,[[12,13]]);
+    assert.deepEqual(uncovered.pendingRanges,[[12,13]]);
+    const shared=prepareWholeSlothScenes({events:[event([[0,41]]),open([[40,41]])]},ids);
+    assert.deepEqual(shared.openRanges,[[40,41]]);
+    const lastExchange=prepareWholeSlothScenes({events:[event([[0,41]]),open([[40,40]])]},ids);
+    assert.deepEqual(lastExchange.openRanges,[[40,40]]);
 });

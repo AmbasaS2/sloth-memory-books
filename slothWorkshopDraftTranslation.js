@@ -41,14 +41,15 @@ export function isClearlyInWorkshopTarget(source,locale){
 }
 
 export function validateSlothWorkshopTranslations(raw,count,allowPartial=false){
-    const results=new Map();
+    const results=new Map(),conflicts=new Set();
     for(const item of Array.isArray(raw?.translations)?raw.translations:[]){
         const id=item?.id;
         if(!Number.isSafeInteger(id)||id<1||id>count)continue;
         const text=typeof item.text==='string'&&item.text.trim()?item.text:null;
-        results.set(id,results.has(id)&&results.get(id)!==text?null:text);
+        if(results.has(id)&&results.get(id)!==text)conflicts.add(id);
+        if(!conflicts.has(id))results.set(id,text);
     }
-    const values=Array.from({length:count},(_,index)=>results.get(index+1)??null);
+    const values=Array.from({length:count},(_,index)=>conflicts.has(index+1)?null:results.get(index+1)??null);
     if(!values.some(Boolean)||(!allowPartial&&values.includes(null)))
         throw Object.assign(new Error('Invalid Workshop translation mapping.'),{code:'STMB_SLOTH_TRANSLATION_INVALID'});
     return values;
@@ -61,8 +62,8 @@ export function estimateWorkshopTranslationOutput(sources){
 }
 
 const budgetCodes=new Set(['STMB_SLOTH_INPUT_BUDGET','STMB_SLOTH_TRANSLATION_OUTPUT_BUDGET']);
-// Split only when a preflight refused to send; never retry a paid malformed,
-// truncated, rejected or cancelled provider response.
+// The strict edit/write path splits only when a preflight refused to send.
+// Paid response recovery is restricted to the read-only preview below.
 export async function requestSlothWorkshopTranslationParts(sources,request,signal,onTranslated=()=>{}){
     signal?.throwIfAborted();
     try{
@@ -77,6 +78,85 @@ export async function requestSlothWorkshopTranslationParts(sources,request,signa
         const right=await requestSlothWorkshopTranslationParts(sources.slice(middle),request,signal,onTranslated);
         return [...left,...right];
     }
+}
+
+// These fields are independent and preview-only. Retain validated results
+// before correcting missing fields. Limit paid recovery and never retry a
+// transport, authentication, context-provider or cancellation error.
+const recoverableTranslationCodes=new Set([
+    'STMB_SLOTH_TRANSLATION_INVALID','STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE',
+    'STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_SCHEMA','STMB_SLOTH_WORKSHOP_EXTRACTION',
+    'STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED',
+]);
+const protectedTranslationTokens=text=>text.match(/\{\{[^{}\r\n]+\}\}|<\/?[A-Za-z][^<>\r\n]*>|https?:\/\/[^\s<>]+|`[^`\r\n]+`/gu)??[];
+function validPreviewTranslation(source,value){
+    if(typeof value!=='string'||!value.trim())return false;
+    const tokens=protectedTranslationTokens(source);
+    const received=protectedTranslationTokens(value);
+    if(tokens.length!==received.length)return false;
+    // Preserve protected material exactly, without enforcing prose word order.
+    for(const token of tokens){
+        const index=received.indexOf(token);
+        if(index<0)return false;
+        received.splice(index,1);
+    }
+    return true;
+}
+
+export async function recoverSlothWorkshopTranslationParts(sources,{request,requestSingle,signal,onTranslated=()=>{},allowPartial=false}){
+    const values=Array(sources.length).fill(null);
+    let lastError;
+    const invalid=()=>Object.assign(new Error('Invalid Workshop translation mapping.'),{code:'STMB_SLOTH_TRANSLATION_INVALID'});
+    const check=()=>signal?.throwIfAborted();
+    const remember=(indices,reply)=>{
+        const resolved=indices.filter((index,i)=>{
+            if(values[index]!==null||!validPreviewTranslation(sources[index],reply[i]))return false;
+            values[index]=reply[i];return true;
+        });
+        if(resolved.length)onTranslated(resolved.map(i=>sources[i]),resolved.map(i=>values[i]));
+    };
+    const group=async(indices,correction=false)=>{
+        if(!indices.length)return;
+        check();
+        let reply;
+        try{
+            reply=await request(indices.map(i=>sources[i]),correction);
+            check();
+            if(!Array.isArray(reply)||reply.length!==indices.length)throw invalid();
+        }catch(error){
+            check();
+            if(budgetCodes.has(error?.code)&&indices.length>1){
+                const middle=Math.ceil(indices.length/2);
+                await group(indices.slice(0,middle),correction);
+                await group(indices.slice(middle),correction);
+                return;
+            }
+            if(!budgetCodes.has(error?.code)&&!recoverableTranslationCodes.has(error?.code))throw error;
+            lastError=error;
+            return;
+        }
+        remember(indices,reply);
+    };
+    const missing=()=>values.flatMap((value,index)=>value===null?[index]:[]);
+    await group(sources.map((_,index)=>index));
+    const unresolved=missing();
+    // One correction pass, with smaller groups for a malformed/short reply.
+    for(let start=0;start<unresolved.length;start+=8)await group(unresolved.slice(start,start+8),true);
+    // Bound the per-operation cost of individual fallback calls.
+    for(const index of missing().slice(0,12)){
+        check();
+        let value;
+        try{value=await requestSingle(sources[index]);check();}
+        catch(error){
+            check();
+            if(!budgetCodes.has(error?.code)&&!recoverableTranslationCodes.has(error?.code))throw error;
+            lastError=error;
+            continue;
+        }
+        remember([index],[value]);
+    }
+    if(values.includes(null)&&(!allowPartial||!values.some(Boolean)))throw lastError??invalid();
+    return values;
 }
 
 export async function resolveSlothWorkshopTranslations(sources,{locale,cache,request,signal,page,onResolved}){
@@ -442,18 +522,25 @@ export function createSlothWorkshopTranslationSession({labels,request,proposal=f
                     const jobs=fields.map((field,i)=>field.storedTranslation?{stored:true,parts:[]}:field.canEdit&&field.baseline?.source===originals[i]?
                         {cached:field.baseline,parts:[]}:
                         {parts:field.canEdit?workshopEditableBlocks(originals[i]):[originals[i]]});
-                    const values=await resolveSlothWorkshopTranslations(jobs.flatMap(job=>job.parts),{locale,cache,signal:controller.signal,
+                    const values=await resolveSlothWorkshopTranslations(jobs.flatMap(job=>job.parts),{locale,cache,signal:controller.signal,page:new Map(),
                         request:async(...args)=>{
                             const finish=onStart?.();
                             try{return await request(...args);}finally{finish?.();}
                         }});
                     if(controller.signal.aborted||!group.isConnected||fields.some((f,i)=>!f.source.isConnected||f.read()!==originals[i]))return;
                     verifyOrigin();
-                    let offset=0;
+                    let offset=0,incomplete=false;
                     for(let i=0;i<fields.length;i++){
                         const field=fields[i],job=jobs[i];
                         if(job.stored)continue;
                         let translated=values.slice(offset,offset+job.parts.length);offset+=job.parts.length;
+                        if(translated.some(value=>typeof value!=='string')){
+                            // Never pair a partly translated paragraph sequence
+                            // with an editable source baseline.
+                            incomplete=true;field.displayTranslation=null;field.baseline=null;
+                            field.translation?.remove();field.translation=null;
+                            continue;
+                        }
                         if(field.canEdit&&field.source.tagName==='INPUT')translated=translated.map(value=>value.replace(/[\r\n]+/gu,' '));
                         if(field.canEdit)field.baseline=job.cached??makeWorkshopEditBaseline(originals[i],translated);
                         const value=field.canEdit?field.baseline.text:translated[0];
@@ -480,6 +567,7 @@ export function createSlothWorkshopTranslationSession({labels,request,proposal=f
                     }
                     view(true);
                     if(fields.some(field=>field.translation||field.displayTranslation!==null))onPreview?.(fields.some(field=>field.canEdit&&field.translation));
+                    if(incomplete)onError?.(Object.assign(Error('Some preview fields remain untranslated.'),{code:'STMB_SLOTH_TRANSLATION_PARTIAL'}));
                 }catch(error){if(!controller.signal.aborted&&group.isConnected)onError?.(error);}
                 finally{pending=false;button.disabled=false;button.setAttribute('aria-busy','false');}
             });

@@ -2037,9 +2037,11 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
     };
     const translationError=(error,phase)=>{
         if(typeof slothDebug!=='undefined')slothDebug.error('translation.failed',error,{operation:phase==='reverse'?'reverse':'translation'});
-        const tooLarge=['STMB_SLOTH_INPUT_BUDGET','STMB_SLOTH_TRANSLATION_OUTPUT_BUDGET','PROVIDER_TRUNCATION','PROVIDER_TRUNCATION_FLAG'].includes(error?.code);
-        const invalid=['STMB_SLOTH_TRANSLATION_INVALID','STMB_SLOTH_MALFORMED_JSON'].includes(error?.code);
-        const message=error?.code==='STMB_SLOTH_TRANSLATION_AMBIGUOUS_EDIT'?
+        const tooLarge=['STMB_SLOTH_INPUT_BUDGET','STMB_SLOTH_TRANSLATION_OUTPUT_BUDGET','PROVIDER_TRUNCATION','PROVIDER_TRUNCATION_FLAG','STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'].includes(error?.code);
+        const invalid=['STMB_SLOTH_TRANSLATION_INVALID','STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_SCHEMA','STMB_SLOTH_WORKSHOP_EXTRACTION','STMB_SLOTH_EMPTY_RESPONSE'].includes(error?.code);
+        const message=error?.code==='STMB_SLOTH_TRANSLATION_PARTIAL'?
+            workshopText('PartialPreview','Some items could not be translated and are shown in the original language. Only the originals will be saved.'):
+            error?.code==='STMB_SLOTH_TRANSLATION_AMBIGUOUS_EDIT'?
             t('Identical translated paragraphs cannot be matched safely. Please edit the original for this change.','sloth_mb_Workshop_AmbiguousEdit'):
             phase==='reverse'?t('Could not translate the edits back. Nothing was saved; your edits remain open.','sloth_mb_Workshop_ReverseFailed'):
             tooLarge?t('The translation exceeds the selected model or response limit. Choose a larger-context translation AI or increase Max Response Length.','sloth_mb_SlothDraftTranslationTooLarge'):
@@ -2078,7 +2080,7 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
             if(progress)finishCollectionTranslation=progress.finish;
             try{
                 return await translateSlothWorkshopDrafts({
-                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated,allowPartial:proposal,onRequest:progress?.next});
+                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated,allowPartial:true,onRequest:progress?.next});
             }finally{progress?.finish();if(finishCollectionTranslation===progress?.finish)finishCollectionTranslation=undefined;}
         },
         reverseRequest:workshop?(tasks,requestSignal)=>translateSlothWorkshopEdits({

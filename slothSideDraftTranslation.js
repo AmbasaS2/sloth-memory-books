@@ -37,10 +37,11 @@ export function buildSideDraftTranslationPrompt(source, locale) {
     ].join('\n');
 }
 
-export function buildWorkshopDraftTranslationPrompt(sources,locale){
+export function buildWorkshopDraftTranslationPrompt(sources,locale,correction=false){
     return [...translationGuidance(locale),
         '- Translate each numbered text independently. Retain text already in the target language exactly.',
         '- Return one JSON object only: {"translations":[{"id":1,"text":"translated text"}]}. Include each input ID exactly once, with its complete corresponding text.',
+        ...(correction?['- This is a correction of missing or invalid fields only. Translate the supplied original texts again. Check ID matching, all protected markers, and complete JSON escaping before returning; omit commentary.']:[]),
         '', '=== NUMBERED SOURCE TEXTS ===',
         JSON.stringify(sources.map((text,index)=>({id:index+1,text}))),
     ].join('\n');

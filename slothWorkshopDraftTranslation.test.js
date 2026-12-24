@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createSlothWorkshopTranslationCache,resolveSlothWorkshopTranslations,validateSlothWorkshopTranslations,requestSlothWorkshopTranslationParts,isClearlyInWorkshopTarget,estimateWorkshopTranslationOutput,createSlothWorkshopTranslationSession} from './slothWorkshopDraftTranslation.js';
+import {createSlothWorkshopTranslationCache,resolveSlothWorkshopTranslations,validateSlothWorkshopTranslations,requestSlothWorkshopTranslationParts,recoverSlothWorkshopTranslationParts,isClearlyInWorkshopTarget,estimateWorkshopTranslationOutput,createSlothWorkshopTranslationSession} from './slothWorkshopDraftTranslation.js';
 import {buildWorkshopDraftTranslationPrompt,buildSideDraftTranslationPrompt} from './slothSideDraftTranslation.js';
 
 test('one request for distinct missing texts, locale-sensitive operation cache, and exact edit invalidation',async()=>{
@@ -284,4 +284,96 @@ test('collection page ignores late chunks after cancellation and preserves sourc
     session.dispose();complete();
     await assert.rejects(pending);
     assert.equal(nodes[0].preview,undefined);assert.equal(nodes[0].value,'Pending title');
+});
+
+test('a later duplicate cannot resurrect a disputed translation ID',()=>{
+    const raw={translations:[{id:1,text:'one'},{id:1,text:'conflict'},{id:1,text:'one'},{id:2,text:'two'}]};
+    assert.deepEqual(validateSlothWorkshopTranslations(raw,2,true),[null,'two']);
+});
+
+test('healthy preview sends one request and publishes every completed field once',async()=>{
+    const calls=[],published=[];
+    const result=await recoverSlothWorkshopTranslationParts(['Title','Body'],{
+        request:async(parts,correction)=>{calls.push([parts,correction]);return ['T','B'];},
+        requestSingle:()=>assert.fail('no extra request'),
+        onTranslated:(parts,values)=>published.push([parts,values]),
+    });
+    assert.deepEqual(result,['T','B']);
+    assert.deepEqual(calls,[[['Title','Body'],false]]);
+    assert.deepEqual(published,[[['Title','Body'],['T','B']]]);
+});
+
+test('only missing or structurally damaged fields are corrected before individual fallback',async()=>{
+    const sources=['Title','Body {{char}}','Details','After'],calls=[],published=[];
+    const result=await recoverSlothWorkshopTranslationParts(sources,{
+        request:async(parts,correction)=>{
+            calls.push([parts,correction]);
+            if(!correction)return ['T','missing anchor',null,'A'];
+            assert.deepEqual(published,[[['Title','After'],['T','A']]]);
+            return ['B {{char}}',null];
+        },
+        requestSingle:async source=>{calls.push([source,'single']);assert.equal(published.length,2);return 'D';},
+        onTranslated:(parts,values)=>published.push([parts,values]),
+    });
+    assert.deepEqual(result,['T','B {{char}}','D','A']);
+    assert.deepEqual(calls,[[sources,false],[['Body {{char}}','Details'],true],['Details','single']]);
+    assert.deepEqual(published,[[['Title','After'],['T','A']],[['Body {{char}}'],['B {{char}}']],[['Details'],['D']]]);
+});
+
+test('malformed response has bounded recovery; transport errors and cancellation never retry',async()=>{
+    const invalid=()=>Object.assign(Error('bad format'),{code:'STMB_SLOTH_WORKSHOP_INCOMPLETE'});
+    let count=0;
+    assert.deepEqual(await recoverSlothWorkshopTranslationParts(['A','B'],{
+        request:async()=>{count++;throw invalid();},
+        requestSingle:async source=>{count++;if(source==='B')throw invalid();return 'a';},
+        allowPartial:true,
+    }),['a',null]);assert.equal(count,4);
+    count=0;
+    await assert.rejects(recoverSlothWorkshopTranslationParts(['A','B'],{
+        request:async()=>{count++;throw Error('network');},
+        requestSingle:()=>assert.fail('network failure must not be retried'),
+    }),/network/);assert.equal(count,1);
+    const controller=new AbortController();
+    await assert.rejects(recoverSlothWorkshopTranslationParts(['A','B'],{
+        request:async()=>{controller.abort();return ['a',null];},
+        requestSingle:()=>assert.fail('cancelled'),
+        onTranslated:()=>assert.fail('cancelled'),
+        signal:controller.signal,
+    }),{name:'AbortError'});
+});
+
+test('recovery keeps preflight splits and caps single-field requests',async()=>{
+    const calls=[];
+    const sources=Array.from({length:20},(_,i)=>'Source '+i);
+    const result=await recoverSlothWorkshopTranslationParts(sources,{
+        request:async(parts,correction)=>{
+            calls.push([parts.length,correction]);
+            if(parts.length>8)throw Object.assign(Error('capacity'),{code:'STMB_SLOTH_INPUT_BUDGET'});
+            return parts.map(()=>null);
+        },
+        requestSingle:async source=>source+' translated',
+        allowPartial:true,
+    });
+    assert.equal(result.filter(Boolean).length,12);
+    assert.ok(calls.some(([n])=>n>8));
+    assert.ok(result.slice(12).every(x=>x===null));
+});
+
+test('a Workshop group shows valid fields without pairing a failed field with an editable source',async()=>{
+    const {group,nodes}=fakeGroup(['Title','Body'],true),errors=[];
+    const session=createSlothWorkshopTranslationSession({
+        labels:{translate:'Translate',original:'Original'},locale:'ko',
+        request:async()=>['Translated title',null],
+        onError:error=>errors.push(error.code),
+    });
+    session.mount(group);
+    await group.button.fire('click');
+    assert.equal(nodes[0].preview.value,'Translated title');
+    assert.equal(nodes[0].hidden,true);
+    assert.equal(nodes[1].hidden,false);
+    assert.equal(nodes[1].value,'Body');
+    assert.equal(nodes[0].value,'Title');
+    assert.deepEqual(errors,['STMB_SLOTH_TRANSLATION_PARTIAL']);
+    assert.equal(session.hasDirty(),false);
+    session.dispose();
 });
