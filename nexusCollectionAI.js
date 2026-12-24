@@ -20,7 +20,7 @@ import { getTokenCountAsync, getTokenizerModel, guesstimate } from '../../../tok
 import { getContext } from '../../../extensions.js';
 import { getSelectedConnectionProfile } from './connectionProfileRequest.js';
 import { normalizeSlothCollectionDraft, recoverSlothCollectionDraft } from './nexusCollectionDraft.js';
-import { parseSingleSlothCollectionDraft, normalizeSingleSlothPlan, finalizeSingleSlothScenes, parseWholeSlothCollection, parseCompleteSlothObject, prepareWholeSlothScenes, normalizeSlothCollectionFormat,
+import { parseSingleSlothCollectionDraft, normalizeSingleSlothPlan, finalizeSingleSlothScenes, parseCompleteSlothObject, requestWholeSlothCollection, prepareWholeSlothScenes, normalizeSlothCollectionFormat,
     joinSlothRecoveryScenes, buildSlothPendingDraft, slothEditSignature, filterSlothLockedRetryRows } from './slothSingleRecovery.js';
 import { groupSlothSourceWindows, slothSourceRanges, validateNexusEventPlan, includeDeepSeekTailEvent, fitDeepSeekSceneBatch, stageNexusEdits,
     describeNexusCollectionEntry, getSlothInsertionPositions } from './nexusCollectionPolicy.js';
@@ -151,7 +151,7 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
         const { nanogpt_provider, nanogpt_payg_override, reasoning_effort } = oai_settings;
         Object.assign(extra, { nanogpt_provider, nanogpt_payg_override, reasoning_effort });
     }
-    return async (prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest,{recoverTranslationPreview=false,plainTranslationFallback=false}={})=>{
+    return async (prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest,{recoverTranslationPreview=false,plainTranslationFallback=false,collectionFormatRecovery=false}={})=>{
         if(signal?.aborted)throw new Error('Collection cancelled.');
         let estimate=null;
         const workshop=phase.startsWith('Workshop Scene')||['Workshop keywords','Nexus health review','Memory revision',
@@ -218,11 +218,18 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
                 if(diagnostic)diagnostic.phase='review';
                 return value;
             }
-            if(!recoverTranslationPreview&&!plainTranslationFallback&&(typeof text!=='string'||!text.trim()))throw Object.assign(new Error('AI returned no usable text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
-            return recoverTranslationPreview||plainTranslationFallback?parse(text,phase,full):parse(text,phase);
+            if(!recoverTranslationPreview&&!plainTranslationFallback&&!collectionFormatRecovery&&(typeof text!=='string'||!text.trim()))throw Object.assign(new Error('AI returned no usable text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
+            return recoverTranslationPreview||plainTranslationFallback||collectionFormatRecovery?parse(text,phase,full):parse(text,phase);
         }catch(error){
             if(['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_EXTRACTION'].includes(error?.code)&&slothOutputLimitSuspected(full,estimate?.output??max))
                 throw Object.assign(new Error('The unusable response reached the requested output limit.',{cause:error}),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
+            // A normal stop with malformed collection JSON is eligible for
+            // one explicit format re-request. Do not retry transport failures,
+            // cancellation, length limits or uncertain/absent stop reasons.
+            if(collectionFormatRecovery&&phase==='Single collection'&&error?.code==='STMB_SLOTH_MALFORMED_JSON'){
+                const finish=String(full?.choices?.[0]?.finish_reason??full?.finish_reason??full?.stop_reason??'').toLowerCase();
+                if(['stop','end_turn','stop_sequence','completed'].includes(finish))error.slothCollectionFormatRetry=true;
+            }
             throw error;
         }
     };
@@ -793,7 +800,7 @@ function wholeSlothNexusGuidance({nexus,settings,initial,partialSource}){
 export async function composeWholeSlothCollection(options) {
     const {nexus,memory,messages,profile,settings,characterContext='',initial=false,
         partialSource=false,signal=null,verifyOrigin=()=>{},reviewSummaries=false,reviewProfile=profile,
-        onRequestMetric=null,onPhase=null,oneTimeRequest='',splitContinuation=false,revisitedOpen=[]}=options;
+        onRequestMetric=null,onPhase=null,oneTimeRequest='',splitContinuation=false,revisitedOpen=[],claimFormatRetry=()=>true}=options;
     if(reviewSummaries&&reviewProfile===null)throw new Error('Missing summary review profile.');
     const ids=messages.map(m=>m.id);
     const recent=Object.values(memory?.entries||{}).filter(isSlothRecallScene)
@@ -863,7 +870,7 @@ export async function composeWholeSlothCollection(options) {
         if(Number.isFinite(count)&&count>=0){inputTokens=count;inputTokensExact=true;}
         else if(Number.isFinite(estimate?.input))inputTokens=estimate.input;
     },verifyOrigin,onRequestMetric,onPhase);
-    const raw=await ask(prompt,'Single collection',parseWholeSlothCollection);
+    const raw=await requestWholeSlothCollection(ask,prompt,{signal,verifyOrigin,claimFormatRetry});
     verifyOrigin();
     const result=prepareWholeSlothScenes(raw,ids);
     if(reviewSummaries&&result.scenes.length){

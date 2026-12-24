@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync,readdirSync} from 'node:fs';
 import {normalizeSlothMaxResponseTokens,getSlothMaxResponseTokens,slothOutputLimitSuspected,DEFAULT_SLOTH_MAX_RESPONSE_TOKENS} from './slothOutputBudget.js';
 import {createSlothExceptionFormatter} from './sloth-notification-policy.js';
-import {parseWholeSlothCollection} from './slothSingleRecovery.js';
+import {parseWholeSlothCollection,requestWholeSlothCollection,prepareWholeSlothScenes} from './slothSingleRecovery.js';
 import {parseWorkshopTranslationPreview,parseWorkshopPlainTranslation} from './slothWorkshopResponse.js';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
@@ -41,23 +41,26 @@ test('known or suspected output truncation and missing body display safe localiz
     assert.equal(warnings.length,0);
 });
 const ai=read('./nexusCollectionAI.js');
-function requestFixture({full={},text='{"events":[],"edits":[]}',tokens,failBudget=false}={}){
+function requestFixture({full={},text='{"events":[],"edits":[]}',tokens,failBudget=false,replies=null}={}){
     const states=[],requests=[];
     const actual=vm.runInNewContext(section(ai,'function requester(','const originalMessages=')+'\nrequester',{
         getSlothMaxResponseTokens,slothOutputLimitSuspected,estimateWorkshopTranslationOutput:()=>100,
         resolveConnection:()=>({api:'nanogpt',model:'z-ai/glm-5.3'}),
         oai_settings:{openai_max_tokens:4000,reasoning_effort:'high'},
-        preflightSingleSlothCollection:async request=>{states.push('budget');if(failBudget)throw Object.assign(new Error('blocked'),{code:'STMB_SLOTH_INPUT_BUDGET'});return {input:39131,output:request.body.max_tokens};},
+        preflightSingleSlothCollection:async request=>{states.push('budget');if(typeof failBudget==='function'?failBudget(requests.length):failBudget)throw Object.assign(new Error('blocked'),{code:'STMB_SLOTH_INPUT_BUDGET'});return {input:39131,output:request.body.max_tokens};},
         assertProviderDidNotTruncate:actualTruncationCheck,
         translate:s=>s,parseStrictJSON:JSON.parse,
         requestCompletion:async args=>{
             await args.beforeRequest({body:{max_tokens:args.extra.max_tokens}});
             states.push('send');requests.push(args);
-            return {text,full};
+            const response=replies?.[requests.length-1];
+            if(response instanceof Error)throw response;
+            return response??{text,full};
         },
     });
     const s={moduleSettings:{maxTokens:4000,...(tokens===undefined?{}:{slothMaxResponseTokens:tokens})}};
     return {states,requests,run:()=>actual({},s,null,true,()=>{},()=>{},null,(_phase,key)=>states.push(key))('source','Single collection',parseWholeSlothCollection),
+        runCollection:options=>requestWholeSlothCollection(actual({},s,options?.signal,true,()=>{},()=>{},null,(_phase,key)=>states.push(key)),'source',options),
         runTranslation:()=>actual({},s,null,true)('source','Workshop draft translation',value=>JSON.parse(value),['source'],()=>states.push('translation request')),
         runPreview:()=>actual({},s,null,true)('source','Workshop draft translation',parseWorkshopTranslationPreview,['source'],()=>states.push('translation request'),{recoverTranslationPreview:true}),
         runPlain:()=>actual({},s,null,true)('source','Workshop draft translation',parseWorkshopPlainTranslation,['source'],undefined,{plainTranslationFallback:true})};
@@ -143,4 +146,39 @@ test('only grouped preview recovers whole mapped fields from provider-confirmed 
     await assert.rejects(f.runPlain(),{code:'STMB_SLOTH_OUTPUT_TRUNCATED'});
     const suspect=requestFixture({tokens:4000,full:{usage:{completion_tokens:4000}},text:'possibly partial'});
     await assert.rejects(suspect.runPlain(),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
+});
+
+test('a stop-terminated malformed collection retries format once with the same source, then validates real ranges',async()=>{
+    const first={text:'{"events":[{"scene":"bad',full:{choices:[{finish_reason:'stop'}]}};
+    const second={text:JSON.stringify({events:[{complete:true,title:'A letter',segments:[[0,1]],scene:'A read a letter.',result:'Read.'}],edits:[]}),full:{choices:[{finish_reason:'stop'}]}};
+    const fixture=requestFixture({replies:[first,second]});
+    const raw=await fixture.runCollection();
+    assert.deepEqual(prepareWholeSlothScenes(raw,[0,1]).pendingRanges,[]);
+    assert.equal(fixture.requests.length,2);
+    assert.equal(fixture.requests[0].prompt,'source');
+    assert.match(fixture.requests[1].prompt,/^source\n\nFORMAT CORRECTION:/);
+    assert.ok(fixture.requests.every(r=>r.singleAttempt));
+    const failed=requestFixture({replies:[first,first]});
+    await assert.rejects(failed.runCollection(),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    assert.equal(failed.requests.length,2);
+    const local=requestFixture({replies:[{text:'{events:[],edits:[]}',full:first.full}]});
+    assert.deepEqual((await local.runCollection()).events,[]);
+    assert.equal(local.requests.length,1);
+});
+test('format recovery never retries truncation, unknown stop reason, transport errors, exhausted allowance or blocked correction',async()=>{
+    const broken='{"events":[';
+    for(const [full,code] of [[{choices:[{finish_reason:'length'}]},'STMB_SLOTH_OUTPUT_TRUNCATED'],[{},'STMB_SLOTH_MALFORMED_JSON']]){
+        const f=requestFixture({text:broken,full});
+        await assert.rejects(f.runCollection(),{code});
+        assert.equal(f.requests.length,1);
+    }
+    const transport=requestFixture({replies:[Error('network unavailable')]});
+    await assert.rejects(transport.runCollection(),/network unavailable/);
+    assert.equal(transport.requests.length,1);
+    const denied=requestFixture({text:broken,full:{choices:[{finish_reason:'stop'}]}});
+    await assert.rejects(denied.runCollection({claimFormatRetry:()=>false}),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    assert.equal(denied.requests.length,1);
+    const blocked=requestFixture({text:broken,full:{choices:[{finish_reason:'stop'}]},failBudget:count=>count===1});
+    await assert.rejects(blocked.runCollection(),{code:'STMB_SLOTH_INPUT_BUDGET',slothCollectionPhase:'Collection format retry'});
+    assert.equal(blocked.requests.length,1);
 });

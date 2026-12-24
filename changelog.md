@@ -9,6 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ## 9.5.0-ambasa.108
 
+- Repair safe JSON syntax in complete collection responses, isolate provider answer text from reasoning, and allow one format re-request per collection after a normally terminated malformed reply. Truncated replies and unverified source ranges still cannot be saved.
 - Recover complete translation preview fields from malformed or truncated responses, correct missing fields only, and use a bounded single-field fallback without changing the saved originals.
 - Exclude fully collected interior incidents from duplicate unfinished classifications while protecting genuinely unfinished boundary and uncollected evidence.
 - Skip the startup extension inventory check when legacy settings differ from the current settings.

@@ -37,6 +37,10 @@ In collection review, valid translations appear as each request completes. Missi
 
 수집 내용 확인에서 정상 번역된 항목부터 표시합니다. 누락되거나 형식이 잘못된 항목만 교정하고, 필요한 경우 제한된 횟수로 개별 번역합니다. 끝까지 실패한 항목은 원문을 유지합니다. 번역 중에는 요청 회차가 갱신되며 저장에는 원문이 사용됩니다. 이미 수집된 중간 범위가 중복으로 미완결 판정되면 이를 제외하되, 미수집 메시지와 실제로 진행 중인 마지막 사건의 원문은 보호합니다. 저장과 숨김 범위, 미수집과 미완결 범위가 같으면 합쳐서 표시합니다.
 
+Collection responses with locally repairable JSON syntax are read without another AI request. A normally terminated malformed collection response can trigger one format re-request per collection; interrupted responses and invalid source ranges remain protected.
+
+수집 응답의 복구 가능한 JSON 문법 오류는 추가 AI 호출 없이 교정합니다. 정상 종료된 응답의 형식 오류가 자동 교정되지 않으면 수집당 한 번만 형식 재요청하며, 잘린 응답이나 잘못된 원문 범위는 저장하지 않습니다.
+
 Report bugs with the Debug logs button in advanced settings. 오류 제보 시 고급 설정의 디버그 로그를 복사해 주세요.
 
 ## Original documentation / 원본 기능 안내

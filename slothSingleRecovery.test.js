@@ -359,3 +359,28 @@ test('fully collected interior overlap does not leave a hole in Hide or requeue 
     const lastExchange=prepareWholeSlothScenes({events:[event([[0,41]]),open([[40,40]])]},ids);
     assert.deepEqual(lastExchange.openRanges,[[40,40]]);
 });
+
+test('a fully closed collection can repair literal control characters and bare keys without altering prose',()=>{
+    const expected='They read the note.\nA said "Yes".\tThe note says {key: value}.';
+    const body=JSON.stringify(expected).replace(/\\n/g,'\n').replace(/\\t/g,'\t');
+    const raw='{events:[{title:"A letter",complete:true,segments:[[0,1]],scene:'+body+',result:"It arrived.",keywords:["letter"],}],edits:[],}';
+    assert.throws(()=>parseCompleteSlothObject(raw));
+    const parsed=parseWholeSlothCollection(raw);
+    assert.equal(parsed.events[0].scene,expected);
+    const prepared=prepareWholeSlothScenes(parsed,[0,1]);
+    assert.deepEqual(prepared.pendingRanges,[]);
+    assert.match(prepared.scenes[0].content,/A said "Yes"/);
+    for(const malformed of [raw.slice(0,-1),raw+' {"events":[]}', '{"events":[{"scene":"unfinished', '{events:[{scene:unknown}],edits:[]}']){
+        assert.throws(()=>parseWholeSlothCollection(malformed),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    }
+});
+test('collection isolates the actual answer from reasoning without treating thought text as a completed memory',()=>{
+    const valid=JSON.stringify({events:[event([[0,1]])],edits:[]});
+    const other=JSON.stringify({events:[event([[2,3]],'Not the answer')],edits:[]});
+    const full={choices:[{message:{content:[{type:'reasoning',text:other},{type:'text',text:valid}]}}]};
+    assert.equal(parseWholeSlothCollection(other+valid,'Single collection',full).events[0].title,'Letter');
+    const onlyReasoning={choices:[{message:{content:[{type:'reasoning',text:other}]}}]};
+    assert.throws(()=>parseWholeSlothCollection(other,'Single collection',onlyReasoning),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
+    const invalidAnswer={choices:[{message:{content:[{type:'reasoning',text:valid},{type:'output_text',text:'{"events":['}]}}]};
+    assert.throws(()=>parseWholeSlothCollection(valid+'{"events":[','Single collection',invalidAnswer),{code:'STMB_SLOTH_MALFORMED_JSON'});
+});

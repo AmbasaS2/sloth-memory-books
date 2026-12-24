@@ -45,6 +45,20 @@ function parseCollectionJson(input) {
     catch { return JSON.parse(stripTrailingCommas(input)); }
 }
 
+// A structurally closed collection object may contain literal line breaks
+// in a quoted body or unquoted identifier keys. Repair only those lexical
+// errors; never append missing quotes/brackets, reorder rows or guess data.
+function parseClosedCollectionJson(input) {
+    try{return parseCollectionJson(input);}
+    catch(cause){
+        const fixed=input.replace(/"(?:\\[\s\S]|[^"\\])*"|([{,])\s*([A-Za-z_]\w*)\s*:/gu,
+            (token,open,name)=>open?open+'"'+name+'":':token.replace(/\\[\s\S]|[\u0000-\u001f]/gu,
+                value=>value.length===1?JSON.stringify(value).slice(1,-1):value));
+        if(fixed===input)throw cause;
+        return parseCollectionJson(fixed);
+    }
+}
+
 function objectEnd(input,start) {
     const stack=[];
     let quoted=false,escaped=false;
@@ -189,7 +203,7 @@ function collectionAnswer(raw){
     return (out+input.slice(start)).trim();
 }
 
-export function parseCompleteSlothObject(raw){
+export function parseCompleteSlothObject(raw,{repairClosedSyntax=false}={}){
     if(record(raw))return raw;
     const input=collectionAnswer(raw);
     let answer=null;
@@ -202,7 +216,7 @@ export function parseCompleteSlothObject(raw){
         const part=input.slice(m.index,end);
         open.lastIndex=end;
         let parsed;
-        try{parsed=parseCollectionJson(part);}catch{
+        try{parsed=repairClosedSyntax?parseClosedCollectionJson(part):parseCollectionJson(part);}catch{
             if(!/^\{[\p{L}\s_-]+\}$/u.test(part))return invalid();
             continue;
         }
@@ -212,9 +226,32 @@ export function parseCompleteSlothObject(raw){
     return answer??invalid();
 }
 
-/** Live collection: read one complete response. */
-export function parseWholeSlothCollection(raw) {
-    const value=parseCompleteSlothObject(raw);
+// Prefer the actual answer channel if the adapter flattened reasoning and
+// answer blocks together. Never promote reasoning-only text to a memory.
+function collectionProviderAnswer(raw,full){
+    const message=full?.choices?.[0]?.message;
+    const content=message?.content??full?.content;
+    if(typeof message?.content==='string'&&message.content.trim())return message.content;
+    if(Array.isArray(content)&&content.some(block=>/reason|think|analysis/i.test(block?.type))){
+        const tools=content.filter(block=>block?.type==='tool_use'&&record(block.input));
+        if(tools.length===1)return tools[0].input;
+        if(tools.length>1)return '';
+        return content.filter(block=>!block?.type||['text','output_text'].includes(block.type))
+            .map(block=>typeof block?.text==='string'?block.text:'').join('');
+    }
+    if(!content&&(raw===message?.reasoning_content||raw===message?.reasoning)&&typeof raw==='string')return '';
+    if(typeof raw==='string'&&raw.trim()||record(raw))return raw;
+    if(message?.tool_calls?.length===1&&typeof message.tool_calls[0]?.function?.arguments==='string')
+        return message.tool_calls[0].function.arguments;
+    return raw;
+}
+
+/** Live collection: read one complete response, with syntax-only repairs. */
+export function parseWholeSlothCollection(raw,phase,full) {
+    const answer=collectionProviderAnswer(raw,full);
+    if(typeof answer!=='object'&&!String(answer??'').trim())
+        throw Object.assign(new Error('AI returned no usable answer text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
+    const value=parseCompleteSlothObject(answer,{repairClosedSyntax:true});
     const events=value.events??value.scenes??value.Events??value.Scenes;
     const edits=value.edits??value.nexusEdits??value.nexus_edits??value.Edits;
     const deferred=value.deferred??value.Deferred??[];
@@ -224,6 +261,28 @@ export function parseWholeSlothCollection(raw) {
     if(!Array.isArray(result.events)||!Array.isArray(result.edits)||!Array.isArray(result.deferred))
         throw Object.assign(new Error('The AI response was incomplete or unreadable.'),{code:'STMB_SLOTH_MALFORMED_JSON'});
     return result;
+}
+
+/** At most one format re-request for a collection operation. */
+export async function requestWholeSlothCollection(ask,prompt,{signal,verifyOrigin=()=>{},claimFormatRetry=()=>true}={}){
+    const check=()=>{signal?.throwIfAborted();verifyOrigin();};
+    const request=value=>ask(value,'Single collection',parseWholeSlothCollection,null,undefined,{collectionFormatRecovery:true});
+    try{return await request(prompt);}
+    catch(error){
+        if(signal?.aborted||error?.code!=='STMB_SLOTH_MALFORMED_JSON'||error.slothCollectionFormatRetry!==true)throw error;
+        check();
+        if(!claimFormatRetry())throw error;
+        // Re-request the same source, not a guessed reconstruction of the
+        // damaged draft. The usual source and Nexus validators still run.
+        try{
+            return await request(prompt+'\n\nFORMAT CORRECTION: The previous response could not be parsed. Return exactly one complete JSON object in the requested schema, no examples, analysis, wrappers or commentary. Escape quotation marks, backslashes and line breaks inside every string. Check all brackets and field types. Re-read the supplied original source; do not invent missing outcomes or change source IDs.');
+        }catch(retryError){
+            // A correction preflight is not an unsent first request and must
+            // not trigger adaptive source splitting/repeated paid generation.
+            if(retryError?.code==='STMB_SLOTH_INPUT_BUDGET')retryError.slothCollectionPhase='Collection format retry';
+            throw retryError;
+        }
+    }
 }
 
 /** The model chooses incident boundaries and completion; the code checks actual IDs. */

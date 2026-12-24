@@ -4235,7 +4235,12 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         checkBeforeSave();
         if(presentResult)retryInputs={binding:stringify(draftBinding),requestConfig,oneTimeRequest};
         failurePhase='request';
-        let splitProgress='';
+        let splitProgress='',formatRetryUsed=false;
+        const claimFormatRetry=()=>{
+            if(formatRetryUsed)return false;
+            formatRetryUsed=true;
+            return true;
+        };
         const collection=await collectWithAdaptiveSource({
             messages:currentChunk,initial,partialSource,initialState:originalBooks,signal,verifyOrigin:checkBeforeSave,
             countSourceTokens:getTokenCountAsync,
@@ -4248,7 +4253,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                 reportProgress(t('Collecting memories','sloth_mb_SlothRunInProgress')+' · '+splitProgress);
             },
             run:(messages,books,window)=>composeWholeSlothCollection({nexus:books.nexus,memory:books.memory,
-                messages,profile,settings,characterContext,signal,...window,
+                messages,profile,settings,characterContext,signal,...window,claimFormatRetry,
                 revisitedOpen:(prior.openRanges?.length?messages.filter(message=>
                     prior.openRanges.some(([a,b])=>a<=message.id&&message.id<=b)&&
                     prior.savedRanges?.some(([a,b])=>a<=message.id&&message.id<=b)).map(message=>message.id):[]),

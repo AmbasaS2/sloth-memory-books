@@ -39,7 +39,7 @@ const create=book=>{let uid=0;while(Object.hasOwn(book.entries,uid))uid++;return
 const row=(segments,title='The letter')=>({title,complete:true,reason:'Distinct completed incident',segments,
     timeline:'Unknown',scene:'The letter was delivered.',result:'The letter arrived.',keywords:['letter']});
 
-function harness({frame=raw=>raw,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
+function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
     failUpload=false,failRead=false,legacyDraft=false,invalidUid=false,cancelRange=false,deletionCheck=null,hideAfter=true,keepRecent=0,
     oneTimeRequest='',selectedRange=null,failModel=false,failResultDialog=false,truncated=false,noComplete=false,
     failBook='',sideFailure=false,sideEnabled=false,failHide=false,signalController=null,cancelDuringBookRead=false,initial=false,initialEdits=null,allocatorFailure=false,sideDestinationMissing=false,sideTargetFailure=false,summaryReviewResponse=null,missingReviewProfile=false,olderMode="vector",recallModes=null,insertionPositions=null,initialScenes=null,realSide=false,legacySwipeDefaults=false,externalSwipeEdit=false,cancelReview=false,editDuringReview=false,undoEnabled=false,nexusOnly=false}={}) {
@@ -107,7 +107,11 @@ function harness({frame=raw=>raw,onSaved=null,initialLength=15,reply=null,openTa
             if(phase==='Single collection')onPhase?.('Processing response','sloth_mb_SlothMiniProcessingResponse');
             if(phase==='Summary review')return summaryReviewResponse;
             const raw=JSON.stringify(reply?reply(calls):response);
-            return parse(frame(truncated?raw.slice(0,-2):raw),phase);
+            try{return parse(frame(truncated?raw.slice(0,-2):raw,calls),phase);}
+            catch(error){
+                if(formatRecovery&&error.code==='STMB_SLOTH_MALFORMED_JSON')error.slothCollectionFormatRetry=true;
+                throw error;
+            }
         },
         getTokenCountAsync:async()=>123,console:{warn(){}},
     });
@@ -1342,3 +1346,20 @@ for(const [seed,target,olderMode] of [[0x5eed,1200,'vector'],[0x412,3000,'keywor
         t.diagnostic(JSON.stringify({seed,turns:target,collectionRounds:turn,providerCalls:h.calls,...counts}));
     });
 }
+
+test('collection format recovery reaches normal review and save after a normally ended malformed first reply',async()=>{
+    const h=harness({formatRecovery:true,frame:(raw,call)=>call===1?raw.slice(0,-2):raw});
+    const r=await h.run({presentResult:true});
+    assert.equal(r.saved,true);
+    assert.equal(h.calls,2);
+    assert.match(h.prompts[1],/FORMAT CORRECTION:/);
+    assert.equal(h.metadataWrites,1);
+    assert.ok(h.chat.every(m=>m.is_system));
+    const failed=harness({formatRecovery:true,frame:raw=>raw.slice(0,-2)}),before=clone(failed.books);
+    assert.equal((await failed.run({presentResult:true})).saved,false);
+    assert.equal(failed.calls,2);
+    assert.equal(failed.bookWrites,0);
+    assert.equal(failed.metadataWrites,0);
+    assert.deepEqual(failed.books,before);
+    assert.ok(failed.chat.every(m=>!m.is_system));
+});
