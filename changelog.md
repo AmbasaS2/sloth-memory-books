@@ -10,6 +10,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 ## 9.5.0-ambasa.108
 
 - Skip the startup extension inventory check when legacy settings differ from the current settings.
+- Preserve an acknowledged token warning through Original memory generation, regeneration, and queued retries (upstream 9.6.1 fix).
 
 ## 9.5.0-ambasa.107
 

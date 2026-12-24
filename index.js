@@ -4598,7 +4598,8 @@ async function showAndGetMemorySettings(
 ) {
   const settings = initializeSettings();
   const tokenThreshold = settings.moduleSettings.tokenWarningThreshold ?? 30000;
-  const shouldShowConfirmation = !settings.moduleSettings.alwaysUseDefault || sceneData.estimatedTokens > tokenThreshold;
+  const showTokenWarning = sceneData.estimatedTokens > tokenThreshold;
+  const shouldShowConfirmation = !settings.moduleSettings.alwaysUseDefault || showTokenWarning;
 
   let confirmationResult = null;
 
@@ -4674,7 +4675,8 @@ async function showAndGetMemorySettings(
   return {
     profileSettings,
     summaryCount: advancedOptions.memoryCount ?? 0,
-    tokenThreshold,
+    // Carry the acknowledged warning through generation and serialized job retries.
+    tokenThreshold: showTokenWarning ? Number.MAX_SAFE_INTEGER : tokenThreshold,
     settings,
   };
 }
