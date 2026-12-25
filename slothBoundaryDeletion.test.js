@@ -107,3 +107,17 @@ test('switch or mutation during read aborts before any write',async()=>{
         assert.ok(state.markers.slothSourceConflict);
     }
 });
+
+test('uncertain anchor keeps original ranges and visibility evidence when a manual start is set',async()=>{
+    const {state,save}=fixture();
+    delete state.markers.slothSourceConflict;
+    const prior=state.markers.slothCollection;
+    prior.sourceAnchor={id:6,digest:hash('unavailable')};
+    prior.hideTail=[[5,hash('visibility')]];
+    const snapshot=structuredClone(prior);
+    assert.equal((await save(7)).needsReview,true);
+    assert.deepEqual(state.markers.slothCollection,snapshot);
+    assert.equal(state.markers.slothManualBoundary.start,7);
+    assert.equal(state.markers.slothSourceConflict.reason,'verify');
+    assert.equal(state.writes,0);
+});

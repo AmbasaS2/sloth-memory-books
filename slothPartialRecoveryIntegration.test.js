@@ -1363,3 +1363,27 @@ test('collection format recovery reaches normal review and save after a normally
     assert.deepEqual(failed.books,before);
     assert.ok(failed.chat.every(m=>!m.is_system));
 });
+
+test('collected tail survives timestamp and swipe normalization on a later automatic collection',async()=>{
+    const h=harness({keepRecent:4,undoEnabled:true});
+    h.appendTurns(4);
+    h.nextCollection({events:[row([0,5],'Arrival')],edits:[]});
+    assert.equal((await h.run()).saved,true);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,5]]);
+    assert.equal(h.chat.filter(m=>m.is_system).length,2);
+    h.reloadSavedState();
+    for(const id of [2,5]){
+        for(const c of [h.chat,h.diskChat]){
+            c[id].send_date='2025-01-02T00:00:00Z';
+            c[id].swipe_id=0;
+            c[id].extra={display_text:'Display only'};
+        }
+    }
+    h.appendTurns(6);
+    h.nextCollection({events:[row([6,11],'Departure')],edits:[]});
+    const result=await h.runAutomatic();
+    assert.equal(result.saved,true);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,11]]);
+    assert.deepEqual(h.chat.flatMap((m,i)=>m.is_system?[]:[i]),Array.from({length:4},(_,i)=>8+i));
+    h.reloadSavedState();
+});

@@ -224,7 +224,24 @@ export function createMessageDeletionTracker() {
         return start;
     };
 
+    const sameSource = (entry, message) => {
+        if (typeof message?.mes !== 'string' || !entry.stableId.startsWith('[')) return false;
+        const [, name, user, , avatar, text] = JSON.parse(entry.stableId);
+        return name === (message.name ?? null) && user === (message.is_user ?? null) &&
+            avatar === (message.original_avatar ?? null) && text === message.mes;
+    };
     return {
+        sourceState(chatKey, messages, id) {
+            const before = snapshots.get(String(chatKey || '').trim());
+            if (!before || !Number.isSafeInteger(id) || id < 0) return 'unknown';
+            if (id >= before.length) return 'new';
+            const message = messages?.[id];
+            if (typeof message?.mes !== 'string' || messages.length !== before.length ||
+                before[id].objectId !== identifyObject(message)) return 'unknown';
+            // Reuse the deletion snapshot. Visibility, timestamps and swipe
+            // bookkeeping are not edits to the selected source.
+            return sameSource(before[id], message) ? 'same' : 'changed';
+        },
         snapshot(chatKey, messages, changedId = null) {
             const key = String(chatKey || '').trim();
             if (!key) { snapshots.clear(); return; }
@@ -267,7 +284,11 @@ export function createMessageDeletionTracker() {
             // fields prove an exact deletion for Sloth's optional repair.
             const exact = includeExactProof && objectStart !== null &&
                 new Set(before.map(item => item.objectId)).size === before.length &&
-                after.every((item, index) => item.stableId === before[index < start ? index : index + removedCount].stableId);
+                after.every((item, index) => {
+                    const prior = before[index < start ? index : index + removedCount];
+                    // Hide changes visibility without replacing the surviving turn.
+                    return item.stableId === prior.stableId || sameSource(prior, messages[index]);
+                });
 
             return {
                 start,

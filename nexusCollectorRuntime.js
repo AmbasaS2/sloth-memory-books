@@ -346,7 +346,7 @@ function assertSlothLegacyCoverage(receipt, messages = chat) {
     if (!receipt) return;
     try {
         if (receipt.version === 1 && receipt.ranges.length &&
-            fingerprintSlothReviewedRanges(messages, receipt.ranges) === receipt.fingerprint) return;
+            fingerprintSlothReviewedRanges(messages, receipt.ranges, receipt.sourceVersion===2) === receipt.fingerprint) return;
     } catch { /* The original range is no longer available. */ }
     throw new Error(t('Previously reviewed messages changed. Review or clear their ranges in Memory Workshop.',
         'sloth_mb_SlothLegacyCoverageChanged'));
@@ -360,7 +360,7 @@ function manualSlothBoundary(markers, ref, messages=chat) {
         const anchor=record.anchor??record.start;
         valid=record.version===1&&Number.isSafeInteger(record.start)&&record.start>=0&&record.start<=messages.length&&
             Number.isSafeInteger(anchor)&&anchor>=0&&anchor<messages.length&&(anchor===record.start||anchor===record.start-1)&&
-            fingerprintSlothReviewedRanges(messages,[[anchor,anchor]])===record.fingerprint;
+            fingerprintSlothReviewedRanges(messages,[[anchor,anchor]],record.sourceVersion===2)===record.fingerprint;
     } catch { /* An edited or removed source must be reselected. */ }
     return {start:record.start,valid};
 }
@@ -369,6 +369,12 @@ function activeSource(ref, memoryBook, roleNames, afterId = -1, selectedRange = 
     const markers=getSceneMarkers()||{};
     const currentKey=getStmbChatKey(ref);
     const receipt=markers.slothCollection;
+    // A manual start can be previewed while review is pending. Unverified
+    // numeric coverage cannot authorize a skip or a Hide.
+    if(markers.slothSourceConflict?.chatKey===currentKey&&markers.slothSourceConflict.reason==='verify'){
+        freshPair=true;
+        memoryBook=null;
+    }
     const prior=!freshPair&&receipt?.chatKey===currentKey&&receipt.books?.nexus===roleNames.nexus&&receipt.books?.memory===roleNames.memory
         ? receipt : {chatKey:currentKey,savedRanges:[]};
     // The range picker is local only. Book-only and legacy reviewed coverage
@@ -2535,7 +2541,17 @@ async function patchNexusHolds(ref,patch){
 function slothReceiptAnchor(messages,id,hash) {
     const m=messages[id];
     if(typeof m?.mes!=='string')return null;
-    return hash(JSON.stringify([m.name,m.mes,m.is_user,false,m.send_date,m.swipe_id??null]));
+    return 'v2:'+hash(JSON.stringify([m.name,m.mes,m.is_user,m.original_avatar??null]));
+}
+
+function matchesSlothReceipt(messages,id,digest,hash) {
+    const m=messages[id];
+    if(typeof m?.mes!=='string'||typeof digest!=='string')return false;
+    if(digest.startsWith('v2:'))return slothReceiptAnchor(messages,id,hash)===digest;
+    // Existing journals and receipts used the timestamp and swipe number.
+    const legacy=swipe=>hash(JSON.stringify([m.name,m.mes,m.is_user,false,m.send_date,swipe]));
+    const swipe=m.swipe_id??null;
+    return legacy(swipe)===digest||((swipe===null||swipe===0)&&legacy(swipe===null?0:null)===digest);
 }
 
 function slothReceiptMismatch(receipt,messages,journal,hash) {
@@ -2545,7 +2561,7 @@ function slothReceiptMismatch(receipt,messages,journal,hash) {
     if(!Number.isSafeInteger(last)||last<0)return false;
     if(last>=messages.length)return true;
     if(receipt.sourceAnchor?.id===last&&typeof receipt.sourceAnchor.digest==='string')
-        return slothReceiptAnchor(messages,last,hash)!==receipt.sourceAnchor.digest;
+        return !matchesSlothReceipt(messages,last,receipt.sourceAnchor.digest,hash);
     // Older versions stored source hashes only in the local undo journal.
     if(!receipt.undoTransactionId||journal?.phase!=='ready'||journal.id!==receipt.undoTransactionId||
         journal.chatKey!==receipt.chatKey||journal.roles?.memory!==receipt.books?.memory||
@@ -2553,7 +2569,7 @@ function slothReceiptMismatch(receipt,messages,journal,hash) {
     return journal.source.some(item=>Array.isArray(item)&&Number.isSafeInteger(item[0])&&
         typeof item[1]==='string'&&/^[a-f0-9]{64}$/.test(item[1])&&
         ranges.some(pair=>pair?.[0]<=item[0]&&pair[1]>=item[0])&&
-        slothReceiptAnchor(messages,item[0],hash)!==item[1]);
+        !matchesSlothReceipt(messages,item[0],item[1],hash));
 }
 
 async function checkSlothReceiptSource(ref) {
@@ -2566,7 +2582,12 @@ async function checkSlothReceiptSource(ref) {
     }
     if(getStmbChatKey()!==key||getSceneMarkers()?.slothCollection!==receipt)throw slothWriteConflict();
     if(!slothReceiptMismatch(receipt,chat,history,sha256))return getSlothSourceConflict(getSceneMarkers(),key);
-    const conflict={version:1,chatKey:key,books:{...receipt.books},from:0,reason:'delete'};
+    // A failed witness cannot establish that a deletion occurred or where.
+    const conflict={version:1,chatKey:key,books:{...receipt.books},from:0,reason:'verify'};
+    if(typeof slothDebug!=='undefined')slothDebug.record('receipt.mismatch',{
+        hasAnchor:!!receipt.sourceAnchor,isTruncated:receipt.savedRanges.at(-1)?.[1]>=chat.length,
+        rangeCount:receipt.savedRanges.length,tailCount:receipt.hideTail?.length??0,
+    },'warning');
     await patchVerifiedSlothMetadata(ref,live=>{
         if(getStmbChatKey()!==key||stringify(live.slothCollection)!==stringify(receipt)||
             getSlothSourceConflict(live,key)||!slothReceiptMismatch(receipt,chat,history,sha256))throw slothWriteConflict();
@@ -2596,7 +2617,7 @@ function retainedSlothHideTail(prior, messages, journal, hash) {
             typeof messages[id]?.mes!=='string'||!messages[id].mes.trim()||typeof digest!=='string'||
             !prior.savedRanges?.some(([a,b])=>a<=id&&id<=b)||
             prior.openRanges?.some(([a,b])=>a<=id&&id<=b)||
-            slothReceiptAnchor(messages,id,hash)!==digest)return false;
+            !matchesSlothReceipt(messages,id,digest,hash))return false;
         seen.add(id);return true;
     });
 }
@@ -2664,6 +2685,10 @@ async function updateCollectedLedger(prior, events, ref, roleNames, sourceIds, f
     if (stringify(await readReviewedChat(ref, sourceIds, fingerprint, verification)) !== stringify(receipt)) {
         throw new Error(t('The collection receipt did not persist in the original chat.','sloth_mb_Runtime_TheCollectionReceiptDidNotPersistInTheOriginalChat'));
     }
+    if(typeof slothDebug!=='undefined')slothDebug.record('receipt.saved',{
+        rangeCount:savedRanges.length,end:anchorId,tailCount:receipt.hideTail?.length??0,
+        openCount:receipt.openRanges?.length??0,receiptVerified:true,
+    });
 }
 
 function assertSlothBookRoles(ref, roles, allowUndo=false) {
@@ -2696,18 +2721,21 @@ export async function setSlothCollectionBoundary(start, expectedRef=getCurrentSt
     // checkpoint. Anchor the next (not yet existing) message to its predecessor.
     const anchor=start===null?null:Math.min(start,chat.length-1);
     const next=start===null?null:{version:1,chatKey:key,start,anchor,
-        fingerprint:fingerprintSlothReviewedRanges(chat,[[anchor,anchor]])};
+        sourceVersion:2,fingerprint:fingerprintSlothReviewedRanges(chat,[[anchor,anchor]],true)};
     collectorBusy=true;
     try {
         await waitForProgressChatSave(ref);
         const conflict=next?await checkSlothReceiptSource(ref):null;
-        if(conflict?.reason==='delete'){
+        const needsReview=conflict?.reason==='verify'||(conflict?.reason==='delete'&&conflict.from===0&&
+            !conflict.rebase&&!!getSceneMarkers()?.slothCollection?.sourceAnchor);
+        if(conflict?.reason==='delete'&&!needsReview){
             await saveSlothBoundaryAfterDeletion(ref,conflict,current,next);
         }else await patchVerifiedSlothMetadata(ref,markers=>{
             if(getStmbChatKey()!==key||getMemoryBooksMode(extension_settings.sloth_mb,ref,key)!=='sloth'||
                 stringify(markers.slothManualBoundary??null)!==stringify(current))throw slothWriteConflict();
-            if(next&&getSlothSourceConflict(markers,key))throw Object.assign(new Error(t('After deleting messages, set the collection start again. For edits, review the source ranges in Memory Workshop.','sloth_mb_SlothSourceConflict')),{code:'STMB_SLOTH_SOURCE_CONFLICT'});
-            if(next&&(start>chat.length||fingerprintSlothReviewedRanges(chat,[[anchor,anchor]])!==next.fingerprint))throw slothWriteConflict();
+            if(needsReview&&stringify(getSlothSourceConflict(markers,key))!==stringify(conflict))throw slothWriteConflict();
+            if(next&&!needsReview&&getSlothSourceConflict(markers,key))throw Object.assign(new Error(t('After deleting messages, set the collection start again. For edits, review the source ranges in Memory Workshop.','sloth_mb_SlothSourceConflict')),{code:'STMB_SLOTH_SOURCE_CONFLICT'});
+            if(next&&(start>chat.length||fingerprintSlothReviewedRanges(chat,[[anchor,anchor]],true)!==next.fingerprint))throw slothWriteConflict();
             const updated={...markers};
             if(next)updated.slothManualBoundary=next;
             else delete updated.slothManualBoundary;
@@ -2716,11 +2744,15 @@ export async function setSlothCollectionBoundary(start, expectedRef=getCurrentSt
             return updated;
         });
         const stored=await readStoredSlothChat(ref);
-        if((next&&getSlothSourceConflict(stored[0].chat_metadata.sloth_mb,key))||
+        if((needsReview&&stringify(getSlothSourceConflict(stored[0].chat_metadata.sloth_mb,key))!==stringify(conflict))||
+            (next&&!needsReview&&getSlothSourceConflict(stored[0].chat_metadata.sloth_mb,key))||
             stringify(stored[0].chat_metadata.sloth_mb?.slothManualBoundary??null)!==stringify(next))
             throw new Error(t('The collection start did not persist.','sloth_mb_Runtime_TheCollectionStartDidNotPersist'));
         invalidateSlothAutomaticProgress();
-        return {saved:true};
+        if(conflict&&typeof slothDebug!=='undefined')slothDebug.record('boundary.saved',{
+            review:needsReview,hasRebase:!!conflict.rebase,hasReceipt:!!stored[0].chat_metadata.sloth_mb?.slothCollection,
+        });
+        return needsReview?{saved:true,needsReview:true}:{saved:true};
     } finally {collectorBusy=false;}
 }
 
@@ -2900,7 +2932,7 @@ export async function reviewSlothLegacyCoverage() {
             try {
                 const entered = input.value.trim();
                 const ranges = entered ? parseReviewedSegments(entered, Array.from(chat.keys())) : [];
-                const fingerprint = fingerprintSlothReviewedRanges(chat, ranges);
+                const fingerprint = fingerprintSlothReviewedRanges(chat, ranges, true);
                 for (const [start, end] of ranges) {
                     for (const id of new Set([start, end])) {
                         const line = document.createElement('div');
@@ -2908,7 +2940,7 @@ export async function reviewSlothLegacyCoverage() {
                         preview.append(line);
                     }
                 }
-                review = { version:1, chatKey, ranges, fingerprint };
+                review = { version:1, sourceVersion:2, chatKey, ranges, fingerprint };
             } catch (error) { preview.textContent = error.message; }
         };
         input.addEventListener('input', updatePreview);
@@ -2942,7 +2974,7 @@ export async function reviewSlothLegacyCoverage() {
             // prefix can rebase existing numeric associations. Otherwise
             // keep the conservative invalidation path.
             const proof=verifiedSlothDeletionRebase(conflict,chat,sha256);
-            const repair=stageSlothSourceRepair(latestMemory,chatIds,conflict.from,proof,sha256);
+            const repair=stageSlothSourceRepair(latestMemory,chatIds,conflict.from,proof,sha256,conflict);
             if(repair.changed.length){
                 await commitSlothNexusMigration({name:roles.memory,original:latestMemory,staged:repair.staged},{
                     loadFresh:loadServerWorld,save:(name,book)=>saveWorldInfo(name,book,true),
@@ -2954,7 +2986,20 @@ export async function reviewSlothLegacyCoverage() {
             await patchVerifiedSlothMetadata(ref,markers=>{
                 verify();
                 const result=repairSlothSourceMarkers(markers,conflict,roles,next,proof,sha256,repair.verifiedRanges);
-                if(result.slothManualBoundary&&!manualSlothBoundary(result,ref)?.valid)delete result.slothManualBoundary;
+                const receipt=markers.slothCollection;
+                if(conflict.reason==='verify'&&receipt?.chatKey===chatKey&&receipt.books?.memory===roles.memory&&
+                    receipt.books.nexus===roles.nexus&&receipt.hideTail?.length&&next?.ranges?.length){
+                    // A reviewed skip is not a Hide receipt. Require the original
+                    // visibility record, the matching Scene and a matching turn.
+                    const bookRanges=readSlothBookCoverage(latestMemory,chatIds);
+                    const tail=retainedSlothHideTail(receipt,chat,null,sha256).filter(([id])=>
+                        next.ranges.some(([a,b])=>a<=id&&id<=b)&&bookRanges.some(([a,b])=>a<=id&&id<=b));
+                    if(tail.length){
+                        result.slothCollection.hideTail=tail;
+                        result.slothCollection.savedRanges=mergeSlothCoverageRanges({chatLength:chat.length,
+                            bookRanges:[...result.slothCollection.savedRanges,...tail.map(([id])=>[id,id])]});
+                    }
+                }
                 return result;
             });
             const stored=await readStoredSlothChat(ref);
@@ -2962,6 +3007,10 @@ export async function reviewSlothLegacyCoverage() {
                 stringify(getSlothLegacyCoverage(stored[0].chat_metadata.sloth_mb,chatKey,roles))!==stringify(next))
                 throw new Error(t('The repaired coverage could not be verified.','sloth_mb_Runtime_TheRepairedCoverageCouldNotBeVerified'));
             invalidateSlothAutomaticProgress();
+            if(typeof slothDebug!=='undefined')slothDebug.record('source.reviewed',{
+                restored:true,rangeCount:next?.ranges?.length??0,hasRebase:!!proof,
+                tailCount:stored[0].chat_metadata.sloth_mb?.slothCollection?.hideTail?.length??0,
+            });
             try{await Promise.resolve(reloadEditor(roles.memory));}catch{}
             toastr.success(repair.changed.length?t('Saved to lorebooks','sloth_mb_SlothRunSavedToBooks'):t('Saved','sloth_mb_SlothStatsSaved'),'STMemoryBooks');
             return {saved:true};

@@ -1854,6 +1854,7 @@ async function refreshSlothDeletionControls(){
 async function handleChatChanged(chatId) {
   narratorCastDrawerDragState?.cancel();
   memoryBoundaryButtonDragState?.cancel();
+  failedCoverageRead=pendingCoverageRead=null;
   importChatMetadata(chat_metadata, Boolean(chat.length && getCurrentChatId()));
   const originChatKey = getStmbChatKey();
   const inlineSidePrompt=activeSlothCollectionButton;
@@ -12748,6 +12749,7 @@ async function showSettingsPopup(event) {
       popupOptions,
     );
     currentPopupInstance = popup;
+    failedCoverageRead=null;
     rememberSlothRoleUi(popup,slothData);
     markStmbPopup(popup);
     popup.dlg.classList.add('sloth_mb-memorybooks-workspace');
@@ -13300,15 +13302,58 @@ function slothMiniBusy(){
   return !!(activeSlothMiniOperation||activeSlothCollectionButton||activeSlothAutomaticOperation||isSlothOperationBusy()||
     isSlothRoleSyncPending()||isMemoryProcessing()||hasPendingProgress()||streamingProcessor);
 }
+function slothCountNotice(context,boundary,markers,key){
+  if(getSlothSourceConflict(markers,key)||context&&slothBoundaryResolver.needsReview())
+    return translate('Review sources','sloth_mb_CountReview');
+  if(boundary&&!boundary.valid)return translate('Check start','sloth_mb_CountStart');
+  if(!context)return translate('Check links','sloth_mb_CountLinks');
+  return translate('Check Memory','sloth_mb_CountMemory');
+}
+
+// Only an opened counter with no usable local evidence may need the host's
+// lazy lorebook load. Never interpret a cold cache as an empty Memory.
+let pendingCoverageRead=null,failedCoverageRead=null;
+function requestSlothCoverage(context){
+  if(!context||context.memoryBook||pendingCoverageRead?.key===context.chatKey&&pendingCoverageRead.name===context.roles.memory)return;
+  const request={key:context.chatKey,name:context.roles.memory};
+  if(failedCoverageRead?.key===request.key&&failedCoverageRead.name===request.name)return;
+  const failed=()=>{
+    if(pendingCoverageRead!==request||getStmbChatKey()!==request.key)return;
+    failedCoverageRead=request;
+    slothDebug.record('coverage.unavailable',{failed:true,hasReceipt:!!context.markers?.slothCollection},'warning');
+  };
+  pendingCoverageRead=request;
+  void worldInfoHost.loadWorldInfo(request.name).then(book=>{
+    if(pendingCoverageRead!==request||getStmbChatKey()!==request.key)return;
+    if(!book?.entries)return failed();
+    failedCoverageRead=null;
+    slothBoundaryResolver.invalidateBook(request.name);
+    refreshMemoryBoundaryDivider();
+    syncSlothAutomaticStatus();
+    slothMiniMenu?.refreshSummary?.();
+  }).catch(failed)
+    .finally(()=>{if(pendingCoverageRead===request)pendingCoverageRead=null;});
+}
+function missingSlothCoverage(context,ranges){
+  if(!context||context.memoryBook||!ranges||ranges.length||slothBoundaryResolver.needsReview())return false;
+  const receipt=context.markers?.slothCollection;
+  return !receipt||receipt.chatKey!==context.chatKey||receipt.books?.memory!==context.roles.memory||
+    receipt.books?.nexus!==context.roles.nexus||!Array.isArray(receipt.savedRanges)||!receipt.savedRanges.length;
+}
+
 function getSlothMiniUncollected() {
   const settings=extension_settings.sloth_mb,ref=getCurrentStmbChatRef();
   const boundary=getSlothCollectionBoundary(ref);
-  if(boundary&&!boundary.valid)return null;
+  if(boundary&&!boundary.valid)return translate('Check start','sloth_mb_CountStart');
   const nexus=getNexusRoleResolutionForChatRef('nexus',ref,settings);
   const memory=getNexusRoleResolutionForChatRef('memory',ref,settings);
   const context=getSlothCoverageContext(nexus,memory);
-  const ranges=context?slothBoundaryResolver.coverage(context):canStartNexusSetup(ref,settings)?[]:null;
-  return ranges?summarizeSlothUncollectedMessages(chat,ranges,boundary?.start??0).count:null;
+  const ranges=context?slothBoundaryResolver.coverage(context):
+    !getSceneMarkers()?.slothCollection&&canStartNexusSetup(ref,settings)?[]:null;
+  if(missingSlothCoverage(context,ranges))requestSlothCoverage(context);
+  else if(ranges&&(!context||!slothBoundaryResolver.needsReview())&&!getSlothSourceConflict(getSceneMarkers(),getStmbChatKey(ref)))
+    return summarizeSlothUncollectedMessages(chat,ranges,boundary?.start??0).count;
+  return slothCountNotice(context,boundary,getSceneMarkers(),getStmbChatKey(ref));
 }
 async function showSlothMiniInput({action,ref,signal,raw=''}) {
   const isClear=action==='boundary-clear';
@@ -13420,7 +13465,8 @@ async function runSlothMiniAction(action,raw='',{direct=false,presetIds=null,onB
       }else choice=await showSlothMiniInput({action,ref,signal:controller.signal,raw});
       if(choice.confirmed){
         controls.onSaveStart();
-        await setSlothCollectionBoundary(clear?null:choice.value,ref);
+        const result=await setSlothCollectionBoundary(clear?null:choice.value,ref);
+        if(result?.needsReview)toastr.info(translate('Start saved. Review source ranges in Memory Workshop before collecting.','sloth_mb_CountReviewSaved'),'STMemoryBooks');
         await refreshSlothRoleControls();
       }
     }
@@ -13609,15 +13655,24 @@ function invalidateSlothStatusForMessageChange(ref = getCurrentStmbChatRef()) {
 function detectTruncatedSlothReceipt(){
   if(!chat.length||isOriginalMemoryBooksChat())return;
   const markers=getSceneMarkers(),key=getStmbChatKey(),receipt=markers?.slothCollection;
+  // A chat switch can expose a partial array. Never persist a destructive
+  // conflict just from this transient view. The collector checks the saved chat.
   if(receipt?.chatKey===key&&!getSlothSourceConflict(markers,key)&&
-      Array.isArray(receipt.savedRanges)&&receipt.savedRanges.some(pair=>pair?.[1]>=chat.length))
-    recordSlothSourceMutation({kind:'delete',start:0});
+      Array.isArray(receipt.savedRanges)&&receipt.savedRanges.some(pair=>pair?.[1]>=chat.length)){
+    slothBoundaryResolver.invalidate();
+    slothDebug.record('receipt.short-chat',{rangeCount:receipt.savedRanges.length,isTruncated:true},'warning');
+  }
 }
 
 function recordSlothSourceMutation(change){
   if(isOriginalMemoryBooksChat())return;
+  if(change.kind==='edit'){
+    const state=memoryRollbackDeletionTracker.sourceState(getStmbChatKey(),chat,change.start);
+    if(state==='same')return;
+    if(state==='changed')change={...change,inPlace:true};
+  }
   let context=getSlothCoverageContext();
-  if(!context&&change.kind==='delete'){
+  if(!context){
     // Role resolution may still be loading while the host removes messages.
     const markers=getSceneMarkers(),chatKey=getStmbChatKey(),receipt=markers?.slothCollection;
     if(receipt?.chatKey===chatKey&&receipt?.books)
@@ -13634,6 +13689,9 @@ function recordSlothSourceMutation(change){
   let changed=false;
   if(conflict&&JSON.stringify(prior)!==JSON.stringify(conflict)){
     markers.slothSourceConflict=conflict;changed=true;
+    slothDebug.record('source.'+conflict.reason,{from:conflict.from,hasReceipt:!!markers.slothCollection,
+      hasRebase:!!conflict.rebase,rangeCount:markers.slothCollection?.savedRanges?.length??0,
+      tailCount:markers.slothCollection?.hideTail?.length??0},'warning');
     if(!prior)toastr.warning(translate('After deleting messages, set the collection start again. For edits, review the source ranges in Memory Workshop.','sloth_mb_SlothSourceConflict'),'STMemoryBooks',{preventDuplicates:true});
   }
   const attempt=markers.slothAutomatic;
@@ -13677,10 +13735,13 @@ function syncSlothHomeStatus(panel,{settings,ref,nexus,memory,automatic,automati
   const conflict = getSlothSourceConflict(markers,key);
   const undoPending = hasLocalSlothUndoPending(markers,ref);
   const invalidBoundary = boundary && !boundary.valid;
-  const ranges = context ? slothBoundaryResolver.coverage(context) : setup && !conflict ? [] : null;
-  const pending = ranges && !invalidBoundary ? summarizeSlothUncollectedMessages(chat,ranges,boundary?.start??0) : null;
+  const ranges = context ? slothBoundaryResolver.coverage(context) : setup && !conflict && !markers?.slothCollection ? [] : null;
+  const missingBook=missingSlothCoverage(context,ranges);
+  if(missingBook)requestSlothCoverage(context);
+  const pending = ranges && !invalidBoundary && !missingBook && (!context||!slothBoundaryResolver.needsReview()) ? summarizeSlothUncollectedMessages(chat,ranges,boundary?.start??0) : null;
   const none = translate('None','sloth_mb_None');
-  setText('sloth_mb-sloth-home-count',pending?.count.toLocaleString() ?? '—');
+  setText('sloth_mb-sloth-home-count',pending?.count.toLocaleString() ?? slothCountNotice(context,boundary,markers,key));
+  setState(panel.querySelector('[data-i18n="sloth_mb_SlothHomeCountUnit"]'),'hidden',!pending);
   setText('sloth_mb-sloth-home-range',pending?.count ? '#'+pending.first+(pending.last===pending.first?'':'–#'+pending.last) : '');
   setText('sloth_mb-sloth-home-nexus',nexus.name || none);
   setText('sloth_mb-sloth-home-memory',memory.name || none);
@@ -16921,7 +16982,8 @@ function setupEventListeners() {
       slothBoundaryResolver.invalidateBook(name);
       refreshMemoryBoundaryDivider();
       slothWorkshopSceneCounts = new WeakMap();
-      if(currentPopupInstance?.content.querySelector('#sloth_mb-manage-memories[open]'))syncSlothAutomaticStatus();
+      if(currentPopupInstance?.dlg?.open)syncSlothAutomaticStatus();
+      slothMiniMenu?.refreshSummary?.();
     }
     if (name === getCurrentLorebookEditorName()) scheduleLorebookRegenerationActionsRefresh();
     // Entry-content saves do not change the Original tab's button list.
@@ -17029,7 +17091,9 @@ function setupEventListeners() {
     handleMessageDeletion(deletion, settings);
     // The host can report chat.length for a middle deletion. An unknown
     // start is not proof that the old collected prefix was untouched.
-    recordSlothSourceMutation({kind:'delete',start:detectedDeletion?.start??0,deletion:detectedDeletion});
+    recordSlothSourceMutation(detectedDeletion?.exact
+      ? {kind:'delete',start:detectedDeletion.start,deletion:detectedDeletion}
+      : {kind:'verify',start:0});
     slothBoundaryResolver.invalidate();
     refreshMemoryBoundaryUi();
     if (deletion.isTail) restoreNarratorCastFromTimeline();
@@ -17057,6 +17121,10 @@ function setupEventListeners() {
   });
   eventSource.on(event_types.MESSAGE_RECEIVED, (messageId, type) => {
     // handleMessageReceived schedules the boundary refresh once for this reply.
+    // Continued and regenerated answers can replace an existing message.
+    const id=Number(messageId);
+    if(memoryRollbackDeletionTracker.sourceState(getStmbChatKey(),chat,id)==='changed')
+      recordSlothSourceMutation({kind:'edit',start:id});
     recordMemoryBooksMessageChange(messageId, false);
     scheduleSlothCollectionForReply(messageId, type);
     const generation = narratorResponseGeneration.receive({

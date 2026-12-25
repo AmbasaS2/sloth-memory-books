@@ -96,6 +96,21 @@ test('receipt shift keeps only intact ranges, clears the semantic source-through
  assert.throws(()=>repairSlothSourceMarkers(prior,conflict,roles,null,{...proof,id:'different'},hash));
 });
 
+test('a verified deletion preserves the untouched prefix and only its original visibility receipts',()=>{
+ const receipt={...markers.slothCollection,savedRanges:[[0,11]],sourceAnchor:{id:11,digest:'v2:'+hash('end')},
+    hideTail:[[3,hash('three')],[4,hash('removed')],[6,hash('shifted')]]};
+ const prior={...markers,slothCollection:receipt};
+ const proof=makeSlothDeletionRebase(deletion,surviving,hash,'last',{...context,markers:prior});
+ const conflict={...exactConflict,rebase:proof};
+ const fixed=repairSlothSourceMarkers(prior,conflict,roles,null,proof,hash).slothCollection;
+ assert.deepEqual(fixed.savedRanges,[[0,3]]);
+ assert.deepEqual(fixed.hideTail,[[3,hash('three')]]);
+ assert.equal(fixed.sourceAnchor,undefined);
+ assert.deepEqual(repairSlothSourceMarkers(prior,conflict,roles,null).slothCollection.savedRanges,[]);
+ const stale={...prior,slothCollection:{...receipt,sourceThrough:9}};
+ assert.deepEqual(repairSlothSourceMarkers(stale,conflict,roles,null,proof,hash).slothCollection.savedRanges,[]);
+});
+
 test('new or edited entries after deletion cannot inherit a stale proof',()=>{
  const later=structuredClone(book);
  later.entries[2].content='edited after deletion';

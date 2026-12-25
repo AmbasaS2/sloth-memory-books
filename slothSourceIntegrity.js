@@ -106,16 +106,37 @@ export function inspectSlothSourceMutation({markers,chatKey,roles,memoryBook,cha
     const ids=new Set((chatIds||[]).map(String).filter(Boolean));
     for(const [,entry] of slothBookSourceEntries(memoryBook))
         if(exact(entry?.STMB_chatId,ids))ranges.push(...sourceReferenceRanges(entry));
-    if(matching&&change.kind==='delete'&&Array.isArray(receipt.openRanges))ranges.push(...receipt.openRanges.filter(validPair));
+    if(matching&&change.kind!=='edit'&&Array.isArray(receipt.openRanges))ranges.push(...receipt.openRanges.filter(validPair));
     const through=matching&&Number.isSafeInteger(receipt.sourceThrough)?receipt.sourceThrough:-1;
     // A deletion shifts all later indices; an edit/swipe changes only its turn.
-    const impacted=through>=from||ranges.some(([a,b])=>change.kind==='delete'?b>=from:a<=from&&from<=b);
+    const impacted=through>=from||ranges.some(([a,b])=>change.kind!=='edit'?b>=from:a<=from&&from<=b);
     if(!old&&!impacted)return null;
-    if(old&&!impacted&&change.kind!=='delete')return withoutRebase(old);
-    return {version:1,chatKey,from:Math.min(old?.from??from,from),reason:old?.reason==='delete'?'delete':change.kind,
-        books:{nexus:roles.nexus,memory:roles.memory}};
+    if(old&&!impacted&&change.kind==='edit')return withoutRebase(old);
+    const reason=old?.reason==='verify'||change.kind==='verify'?'verify':
+        old?.reason==='delete'?'delete':change.kind;
+    const edits=reason==='edit'&&change.inPlace&&(!old||preciseEdits(old))
+        ? [...new Set([...(old?.edits||[]),from])].sort((a,b)=>a-b) : null;
+    return {version:1,chatKey,from:Math.min(old?.from??from,from),reason,
+        ...(edits&&edits.length<=256?{edits}:{}),books:{nexus:roles.nexus,memory:roles.memory}};
 }
-export function stageSlothSourceRepair(memory,chatIds,from,proof=null,hash=null){
+function preciseEdits(conflict){
+    const edits=conflict?.edits;
+    return conflict?.reason==='edit'&&Array.isArray(edits)&&edits.length>0&&edits.length<=256&&
+        edits[0]===conflict.from&&edits.every((n,i)=>Number.isSafeInteger(n)&&n>=0&&(!i||n>edits[i-1]))?edits:null;
+}
+function withoutEditedTurns([a,b],edits){
+    const kept=[];
+    for(const id of edits){
+        if(id>b)break;
+        if(id<a)continue;
+        if(id>a)kept.push([a,id-1]);
+        a=id+1;
+    }
+    if(a<=b)kept.push([a,b]);
+    return kept;
+}
+export function stageSlothSourceRepair(memory,chatIds,from,proof=null,hash=null,conflict=null){
+    const edits=!proof&&conflict?.from===from?preciseEdits(conflict):null;
     if(!Number.isSafeInteger(from)||from<0||!memory?.entries)throw Error('Invalid source repair.');
     const ids=new Set(chatIds.map(String).filter(Boolean)),staged=structuredClone(memory),changed=[],rebased=[],verifiedRanges=[];
     if(proof&&(!validRebase(proof)||proof.start!==from||typeof hash!=='function'))throw Error('Invalid deletion rebase proof.');
@@ -125,7 +146,7 @@ export function stageSlothSourceRepair(memory,chatIds,from,proof=null,hash=null)
             if(validPair(range))verifiedRanges.push([...range]);
     };
     for(const [key,entry] of slothBookSourceEntries(staged)){
-        if(!exact(entry?.STMB_chatId,ids)||!sourceReferenceRanges(entry).some(([,end])=>end>=from))continue;
+        if(!exact(entry?.STMB_chatId,ids)||!sourceReferenceRanges(entry).some(([start,end])=>edits?edits.some(id=>start<=id&&id<=end):end>=from))continue;
         const prior=entry.STMB_slothSourceRebase;
         // If the book was saved but the chat receipt failed, a retry must
         // never subtract the same deletion twice. A changed stamped entry
@@ -165,6 +186,7 @@ export function repairSlothSourceMarkers(markers,conflict,roles,review,proof=nul
     if(proof&&(!validRebase(proof)||proof.start!==conflict.from||!same(proof,conflict.rebase)||typeof hash!=='function'))
         throw Error('Invalid deletion rebase proof.');
     const next={...markers};
+    const edits=preciseEdits(conflict);
     const receipt=markers.slothCollection;
     // Preserve only provably unaffected receipts. A reviewed range is
     // separately fingerprinted against the current chat; sourceThrough is
@@ -175,16 +197,22 @@ export function repairSlothSourceMarkers(markers,conflict,roles,review,proof=nul
             .map(pair=>{
                 if(!validPair(pair))return null;
                 if(pair[1]<conflict.from)return [...pair];
-                // Consecutive saves coalesce in the receipt. An in-place
-                // edit cannot move the untouched prefix to a new index.
-                if(conflict.reason==='edit'&&pair[0]<conflict.from)return [pair[0],conflict.from-1];
+                // An exact deletion can intersect the last coalesced receipt
+                // without moving any of its preceding turns. Never infer a
+                // shifted suffix or create new visibility records here.
+                const anchored=unchanged&&pair[1]<proof.previousLength&&receipt.sourceAnchor?.id===pair[1]&&
+                    /^(?:v2:)?[a-f0-9]{64}$/.test(receipt.sourceAnchor.digest);
+                if((conflict.reason==='edit'||anchored)&&pair[0]<conflict.from)return [pair[0],conflict.from-1];
                 const shifted=unchanged?rebasePair(pair,proof):null;
                 // A stale receipt alone is never evidence for a shifted
                 // range. Require actual matching rebased Scene coverage.
                 return shifted&&coveredBy(shifted,verifiedRanges)?shifted:null;
             }).filter(Boolean)};
+        if(edits)next.slothCollection.savedRanges=(Array.isArray(receipt.savedRanges)?receipt.savedRanges:[])
+            .filter(validPair).flatMap(pair=>withoutEditedTurns(pair,edits));
         if(Array.isArray(receipt.openRanges)){
-            const open=receipt.openRanges.filter(validPair).map(pair=>{
+            const open=edits?receipt.openRanges.filter(validPair).flatMap(pair=>withoutEditedTurns(pair,edits)):
+                receipt.openRanges.filter(validPair).map(pair=>{
                 if(pair[1]<conflict.from)return [...pair];
                 if(unchanged)return rebasePair(pair,proof);
                 return pair[0]<conflict.from?[pair[0],conflict.from-1]:null;
@@ -194,8 +222,9 @@ export function repairSlothSourceMarkers(markers,conflict,roles,review,proof=nul
         }
         // A visibility receipt is proof for the same message ID only.
         if(Array.isArray(receipt.hideTail))next.slothCollection.hideTail=receipt.hideTail.filter(pair=>
-            Array.isArray(pair)&&Number.isSafeInteger(pair[0])&&pair[0]>=0&&pair[0]<conflict.from);
-        delete next.slothCollection.sourceAnchor;
+            Array.isArray(pair)&&Number.isSafeInteger(pair[0])&&pair[0]>=0&&(edits?!edits.includes(pair[0]):pair[0]<conflict.from));
+        if(!edits||receipt.sourceAnchor?.id!==next.slothCollection.savedRanges.at(-1)?.[1])
+            delete next.slothCollection.sourceAnchor;
         delete next.slothCollection.sourceThrough;
         delete next.slothCollection.undoTransactionId;
     }

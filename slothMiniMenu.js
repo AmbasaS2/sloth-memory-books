@@ -168,12 +168,15 @@ export function createSlothMiniMenu({labels,readStatus,readBoundary,readUncollec
         }
         if(layoutChanged)queuePosition();
     }
+    function updateSummary(){
+        const count=readUncollected?.();
+        summary.hidden=count===null||count===undefined;
+        if(!summary.hidden)summary.textContent=typeof count==='string'?count:text('uncollected').replace('{{count}}',count.toLocaleString());
+    }
     function toggle(event){
         if(open){close({focus:true});return;}
         makePanel();
-        const count=readUncollected?.();
-        summary.hidden=count===null||count===undefined;
-        if(!summary.hidden)summary.textContent=text('uncollected').replace('{{count}}',count.toLocaleString());
+        updateSummary();
         open=true;panel.hidden=false;trigger.setAttribute('aria-expanded','true');listen();refresh();
         if(frame!==null){window.cancelAnimationFrame(frame);frame=null;}position();
         if(event?.detail===0)buttons.find(button=>!button.disabled)?.focus();
@@ -191,5 +194,5 @@ export function createSlothMiniMenu({labels,readStatus,readBoundary,readUncollec
         if(button){button.setAttribute('aria-expanded','false');button.setAttribute('aria-haspopup','dialog');
             button.setAttribute('aria-controls','sloth_mb-sloth-mini-menu');button.addEventListener('click',toggle);refresh();}
     }
-    return {attach,close,refresh};
+    return {attach,close,refresh,refreshSummary(){if(open)updateSummary();}};
 }

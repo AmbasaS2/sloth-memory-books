@@ -295,15 +295,16 @@ export function findSlothLegacyEvidence(content,messages) {
     return hits;
 }
 
-export function fingerprintSlothReviewedRanges(chat, ranges) {
+export function fingerprintSlothReviewedRanges(chat, ranges, sourceOnly = false) {
     return stableHashString(JSON.stringify(ranges.map(([start, end]) => {
         requireThat(Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
             start >= 0 && start <= end && end < chat.length, 'Invalid reviewed chat range.');
         return [start, end, chat.slice(start, end + 1).map(message => {
             requireThat(message && typeof message.mes === 'string', 'A reviewed message is missing.');
             // Hiding a message or appending a new turn does not change its source text.
-            return stableHashString(JSON.stringify([message.name, message.mes, message.is_user,
-                message.send_date, message.swipe_id ?? null]));
+            return stableHashString(JSON.stringify(sourceOnly
+                ? [message.name, message.mes, message.is_user, message.original_avatar ?? null]
+                : [message.name, message.mes, message.is_user, message.send_date, message.swipe_id ?? null]));
         })];
     })));
 }

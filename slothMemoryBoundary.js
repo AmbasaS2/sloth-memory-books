@@ -104,8 +104,9 @@ function boundaryFromCoverage(ranges,chatLength,startAt){
 // Fingerprint reviewed legacy ranges once per receipt/loaded chat, not once
 // per reply. The existing message-change events invalidate affected ranges.
 export function createSlothBoundaryResolver(fingerprint){
-    let cache=null,bookCache=null,mergedCache=null;
+    let cache=null,bookCache=null,mergedCache=null,reviewRequired=false;
     const resolver = {
+        needsReview(){return reviewRequired;},
         invalidateBook(name){
             if(!bookCache||bookCache.name!==name)return false;
             bookCache=null;mergedCache=null;
@@ -118,7 +119,14 @@ export function createSlothBoundaryResolver(fingerprint){
             return true;
         },
         coverage({chat,chatKey,roles,markers,memoryBook=null,chatIds=[]}){
+            reviewRequired=false;
             if(!chatKey||!roles?.nexus||!roles?.memory||roles.nexus===roles.memory||getSlothSourceConflict(markers,chatKey))return null;
+            const current=markers?.slothCollection;
+            if(current?.chatKey===chatKey&&current.books?.memory===roles.memory&&current.books?.nexus===roles.nexus&&
+                Array.isArray(current.savedRanges)&&current.savedRanges.at(-1)?.[1]>=chat.length){
+                reviewRequired=true;
+                return null;
+            }
             let bookRanges=EMPTY_RANGES;
             if(memoryBook){
                 const identity=JSON.stringify([chatKey,roles.memory,chatIds]);
@@ -136,11 +144,12 @@ export function createSlothBoundaryResolver(fingerprint){
                     try{
                         valid=ranges.length>0&&ranges.length===reviewed.ranges.length&&
                             ranges.every(pair=>validRange(pair,chat.length))&&
-                            fingerprint(chat,ranges)===reviewed.fingerprint;
+                            fingerprint(chat,ranges,reviewed.sourceVersion===2)===reviewed.fingerprint;
                     }catch{/* Changed or unavailable reviewed text is not coverage. */}
                     cache={record:reviewed,chat,chatKey,ranges,valid};
                 }
                 if(cache.valid)reviewedRanges=cache.ranges;
+                else if(reviewed.ranges.length)reviewRequired=true;
             }else cache=null;
             const receipt=markers?.slothCollection;
             const roleKey=JSON.stringify([chatKey,roles.nexus,roles.memory]);
