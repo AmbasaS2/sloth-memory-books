@@ -2889,5 +2889,6 @@
   "sloth_mb_PreviewEngine": "미리보기 Google 번역 사용",
   "sloth_mb_PreviewNotice": "체크하면 수집 결과를 번역할 때 원문이 Google에 전송됩니다. 체크를 해제하면 기존 AI 번역을 사용합니다. 로어북에는 원문만 저장되며, Google 미리보기 사용 시 로북매는 설정에 따라 따로 번역합니다.",
   "sloth_mb_Workshop_PreviewRepair": "번역 보정 중",
-  "sloth_mb_PreviewUnavailable": "Google 번역을 사용할 수 없습니다. 원문은 그대로 유지됩니다."
+  "sloth_mb_PreviewUnavailable": "Google 번역을 사용할 수 없습니다. 원문은 그대로 유지됩니다.",
+  "sloth_mb_ExpandResponseFormat": "응답 형식 확대"
 }

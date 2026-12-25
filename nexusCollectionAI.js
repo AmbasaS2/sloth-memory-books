@@ -982,6 +982,7 @@ export async function composeSingleSlothCollection(options) {
         ], ['sceneTranscript','Original source messages (use each record’s id as its original message number):',source],
         ['instructions',...(useBuiltInWriting && r07Closing ? [r07Closing] : [])],
     ]);
+    if(options.previewOnly===true)return prompt;
     let inputTokens=null,inputTokensExact=false;
     const ask=requester(profile,settings,signal,true,(usage,phase,estimate)=>{
         if(phase!=='Single collection')return;

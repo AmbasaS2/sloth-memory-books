@@ -92,3 +92,40 @@ test('summary manager can open independently and keeps earlier instructions alon
     assert.deepEqual(Array.from(library.records,item=>item.id),['builtin','custom','previous']);
     assert.equal(library.appliedId,'custom');
 });
+
+test('expanded summary uses the collection response schema without an AI request',async()=>{
+    const start=source.indexOf('export async function composeSingleSlothCollection(');
+    const compose=vm.runInNewContext('('+source.slice(start+7,source.indexOf('\n}',start)+2)+')',{
+        isSlothRecallScene:()=>false,getActiveSlothSummaryPreset:s=>s.moduleSettings.slothSummaryPresets[0],
+        DEFAULT_SLOTH_COLLECTION_PROMPTS:{plan:'Classify'},compact:JSON.stringify,
+        SCENE_KEYWORD_GUIDANCE:'Keywords',slothNexusGuidance:()=> 'Nexus',renderPromptBlocks
+    });
+    const module=readFileSync(new URL('./slothPromptExpansion.js',import.meta.url),'utf8');
+    const i=module.indexOf('async function previewSlothWriting(');
+    const preview=vm.runInNewContext('('+module.slice(i,module.indexOf('\n}',i)+2)+')',{composeSingleSlothCollection:compose});
+    for(const boundedWriting of [true,false]){
+        const result=await preview('summary',{boundedWriting},'DRAFT','','',{moduleSettings:{}});
+        const schema=JSON.parse(result.format);
+        assert.equal(schema.events.length,2);
+        assert.equal(schema.events[1].complete,false);
+        assert.ok(Array.isArray(schema.edits));
+        assert.match(result.full,/DRAFT/);
+        assert.match(result.full,/Message 1/);
+    }
+});
+
+test('expanded side preview preserves macros, uses draft format and adds keyword wrapper only when needed',()=>{
+    const source=readFileSync(new URL('./sidePrompts.js',import.meta.url),'utf8');
+    const start=source.indexOf('function previewSlothSidePrompt(');
+    const end=source.indexOf('\n}',source.indexOf('function buildPrompt(',start));
+    const preview=vm.runInNewContext(source.slice(start,end+2)+';previewSlothSidePrompt',{
+        renderPromptBlocks,extension_settings:{sloth_mb:{moduleSettings:{useRegex:true}}},
+        translate:x=>x,appendSidePromptAdditionalContext:()=>{}
+    });
+    const plain=preview('DRAFT {{char}}','MY FORMAT',false);
+    assert.match(plain,/DRAFT \{\{char\}\}/);
+    assert.match(plain,/MY FORMAT/);
+    assert.doesNotMatch(plain,/"keywords"/);
+    assert.match(preview('DRAFT','MY FORMAT',true),/"keywords"/);
+    assert.doesNotMatch(preview('DRAFT','',false),/RESPONSE FORMAT/);
+});

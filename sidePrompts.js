@@ -285,9 +285,17 @@ async function resolveSidePromptAdditionalContextEntries(tpl) {
     return { ...resolved, source: mode === 'fixed' ? 'fixed' : 'chat' };
 }
 
-function buildPrompt(templatePrompt, priorContent, compiledScene, responseFormat, previousSummaries = [], runtimeMacros = {}, additionalContextEntries = [], savedSceneText = null, additionalReference = "") {
-    const instructions = [applySidePromptMacros(templatePrompt, runtimeMacros)];
-    const reference = additionalReference ? [applySidePromptMacros(additionalReference, runtimeMacros)] : [];
+export function previewSlothSidePrompt(text,format,keyword){
+    const reference='\n\n=== EXISTING MEMORY FOR REFERENCE (NOT NEW EVIDENCE) ===\n{{Memory and Nexus}}\n=== END REFERENCE ===';
+    const order=extension_settings?.sloth_mb?.moduleSettings?.promptBlockOrders?.sidePrompt;
+    const custom=Array.isArray(order)&&hasCustomPromptBlockOrder('sidePrompt',order);
+    const prompt=buildPrompt(custom?text:text+reference,'{{Prior entry}}',null,format,[],{},[],'{{Scene}}',custom?reference:'',true);
+    return keyword?prompt+'\n\nReturn only JSON {"content":"the full requested note, in the requested format","keywords":["specific searchable phrase"]}. Suggest 2–5 distinct recall phrases based on the note. For no new details put [[NO_NEW_DETAILS]] in content.':prompt;
+}
+
+function buildPrompt(templatePrompt, priorContent, compiledScene, responseFormat, previousSummaries = [], runtimeMacros = {}, additionalContextEntries = [], savedSceneText = null, additionalReference = "", previewOnly = false) {
+    const instructions = [(previewOnly?templatePrompt:applySidePromptMacros(templatePrompt, runtimeMacros))];
+    const reference = additionalReference ? [(previewOnly?additionalReference:applySidePromptMacros(additionalReference, runtimeMacros))] : [];
     const prior = [], previous = [], additional = [], scene = [], format = [];
     if (priorContent && String(priorContent).trim()) {
         prior.push(`\n${translate(
@@ -340,13 +348,14 @@ function buildPrompt(templatePrompt, priorContent, compiledScene, responseFormat
             '=== RESPONSE FORMAT ===',
             'sloth_mb_PromptFrame_SideResponseFormatStart',
         )}\n`);
-        format.push(applySidePromptMacros(responseFormat, runtimeMacros).trim());
+        format.push((previewOnly?responseFormat:applySidePromptMacros(responseFormat, runtimeMacros)).trim());
     }
     const finalPrompt = renderPromptBlocks('sidePrompt', extension_settings?.sloth_mb?.moduleSettings?.promptBlockOrders?.sidePrompt, [
         ['instructions', ...instructions], ['additionalContext', ...reference], ['priorEntry', ...prior],
         ['previousMemories', ...previous], ['additionalContext', ...additional], ['sceneText', ...scene], ['responseFormat', ...format],
     ], '');
 
+    if(previewOnly)return finalPrompt;
     // Apply the same explicit outgoing regex selection flow used by memories.
     try {
         const useRegex = !!(extension_settings?.sloth_mb?.moduleSettings?.useRegex);

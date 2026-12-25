@@ -1,3 +1,4 @@
+import {mountSlothPromptExpansion} from './slothPromptExpansion.js';
 // Copyright (C) 2026 AmbasaS2
 // SPDX-License-Identifier: AGPL-3.0-only
 
@@ -451,7 +452,7 @@ export function mountPromptLibrary({target, title, heading=title, records, appli
         render();
     }));
     button('export').addEventListener('click',()=>studio?.download?studio.download(current):writePresetFile({...current,recallMode:recall?.get(current.id)??studio?.recall?.(current.id)},format));
-    button('expand').addEventListener('click',()=>void run(async()=>{
+    const openExpanded=initial=>void run(async()=>{
         const readOnlyPrompt=readOnly();
         const overlay=markStmbPopup(new Popup(DOMPurify.sanitize(`<div class="sloth_mb-prompt-expanded">
             <h3>${html(current.name)}</h3><textarea rows="5" class="text_pole" spellcheck="false" aria-label="${html(current.name)}"></textarea></div>`),
@@ -462,17 +463,30 @@ export function mountPromptLibrary({target, title, heading=title, records, appli
         const expanded=overlay.dlg.querySelector('.sloth_mb-prompt-expanded textarea');
         expanded.value=editor.value;
         expanded.readOnly=readOnlyPrompt;
-        studio?.expand?.(expanded,readOnlyPrompt);
-        const fitEditor=()=>{
-            expanded.style.height='';
-            const border=expanded.offsetHeight-expanded.clientHeight;
-            expanded.style.height=(expanded.scrollHeight+border)+'px';
-        };
-        expanded.addEventListener('input',fitEditor);
-        const result=overlay.show();
-        requestAnimationFrame(fitEditor);
-        if(await result===POPUP_RESULT.AFFIRMATIVE&&!readOnlyPrompt) editor.value=expanded.value;
-    }));
+        const draftFormat=mountSlothPromptExpansion(expanded,{
+            kind:studio?.scene||(response?'side':'summary'),record:current,format:response?.value,
+            keyword:response&&(recall?.get(current.id)??studio?.recall?.(current.id))==='keyword',initial,
+        });
+        if(await overlay.show()===POPUP_RESULT.AFFIRMATIVE&&!readOnlyPrompt){
+            editor.value=expanded.value;
+            if(response)response.value=draftFormat.value;
+        }
+    });
+    button('expand').addEventListener('click',()=>openExpanded(0));
+    if(response){
+        const shortcut=document.createElement('button');
+        shortcut.type='button';shortcut.className='menu_button sloth_mb-prompt-icon';
+        shortcut.title=t('Expand response format','ExpandResponseFormat');
+        shortcut.setAttribute('aria-label',shortcut.title);
+        shortcut.style.cssText='display:inline-flex;align-items:center;justify-content:center;margin:0 0 0 6px;padding:2px;width:1.75em;min-width:24px;height:1.75em;min-height:24px;vertical-align:middle';
+        const glyph=document.createElement('i');
+        glyph.className='fa-solid fa-expand';glyph.setAttribute('aria-hidden','true');shortcut.append(glyph);
+        shortcut.addEventListener('click',event=>{
+            event.preventDefault();event.stopPropagation();
+            if(!busy)openExpanded(1);
+        });
+        response.closest('details')?.querySelector('summary')?.append(shortcut);
+    }
     button('import').addEventListener('click',()=>file.click());
     file.addEventListener('change',()=>void run(async()=>{
         const selected=file.files[0];

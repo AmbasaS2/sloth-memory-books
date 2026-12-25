@@ -2,8 +2,6 @@ import {mountPromptLibrary,mountSlothCollectionPrompts,mountSlothSidePromptSetti
 import {extension_settings} from '../../../extensions.js';
 import {getCurrentLocale} from '../../../i18n.js';
 import {saveSettings} from '../../../../script.js';
-import {getSlothCompressionInstructions} from './nexusSceneCompression.js';
-import {composeSlothMergedScene,suggestStoredSlothSceneSplit} from './nexusCollectionAI.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 // Only the settings buttons are mounted eagerly. No chat reads or background jobs.
 export function sceneStudio(){
@@ -166,7 +164,7 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
                 a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
                 document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
             },
-            expand(area,readonly){mountPreview(area,readonly,key);}
+            
         };
         mountPromptLibrary({target,title:labels[key]+tr(' 프롬프트',' prompt'),records,
             appliedId:idOf(active.id),format:'sloth-scene-writing-v1',
@@ -187,42 +185,6 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
                 await persist(list.slice(1).filter(p=>p.id!==id),active.id===id?'':active.id);
             }
         });
-    }
-    function mountPreview(area,readonly,key){
-            const vars=el('details'),preview=el('details'),pre=el('pre');
-            vars.append(el('summary',tr('사용 가능한 변수와 자동 입력 항목','Variables and automatic inputs')),el('small',{
-                compress:tr('Scene 본문 · 목표 분량 · 보존 요소 · 이번 작업 추가 지침','Scene body, length, priorities and one-time details'),
-                merge:tr('선택한 Scene 전체 · 제목 · 키워드 · 자동 탐색 시 판단 근거','Selected Scenes, titles, keywords and automatic discovery evidence'),
-                split:tr('선택한 Scene 제목과 본문 · 분할 근거 및 출력 규칙','Saved title and body, evidence and output rules')
-            }[key]));
-            const variables=line();
-            for(const token of (key==='compress'?['{{keep_percent}}','{{target_chars}}']:['{{scene_count}}'])){
-                const insert=btn(token,()=>{
-                    area.setRangeText(token,area.selectionStart,area.selectionEnd,'end');
-                    area.dispatchEvent(new Event('input',{bubbles:true}));area.focus();preview.open=false;
-                });
-                insert.disabled=readonly;variables.append(insert);
-            }
-            vars.append(variables,el('small',key==='compress'?tr('유지 비율(숫자) · 목표 글자 수','Percent to keep · Target characters'):tr('이번 요청에 포함된 Scene 수','Number of source Scenes')));
-            preview.append(el('summary',tr('전체 프롬프트 미리보기','Full prompt preview')),el('small',key==='compress'?tr('예시 원문 1,000자 · 55% 유지 · AI 호출 없음','Sample 1,000 characters · 55% · No AI calls'):tr('예시 원문 기준 · AI 호출 없음','Example data only · No AI calls')),pre);
-            preview.ontoggle=async()=>{
-                if(!preview.open)return;
-                const writing=readonly?'':area.value.trim();
-                const sample='{{Scene}}';
-                try{
-                    if(key==='compress'){
-                        const sampleText='{{Scene}} '.repeat(100);
-                        pre.textContent=getSlothCompressionInstructions(sampleText,55,['voice','relationships','recall'],'',writing).instructions+'\n\nSaved Scene:\n'+sample;
-                    }else if(key==='merge'){
-                        const candidate={plan:{sourceEntries:[1,2].map(uid=>({uid,comment:'{{Title '+uid+'}}',content:'{{Scene '+uid+'}}',key:[]}))},reason:'{{Reason}}',evidence:['{{Evidence}}']};
-                        const examples=await Promise.all([true,false].map(direct=>composeSlothMergedScene({candidate,direct,settings:extension_settings.sloth_mb,writing,previewOnly:true})));
-                        pre.textContent=tr('직접 선택','Manual')+'\n'+examples[0]+'\n\n'+tr('자동 탐색','Automatic')+'\n'+examples[1];
-                    }else pre.textContent=await suggestStoredSlothSceneSplit({plan:{sourceTitle:'{{Title}}',sourceContent:sample},writing,previewOnly:true});
-                }catch{pre.textContent=tr('미리보기를 만들 수 없습니다.','Preview unavailable.');}
-            };
-            pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:inherit';
-            area.after(vars,preview);
-            area.addEventListener('input',()=>{preview.open=false;});
     }
     function editor(host,start,root=null,initial,done){
         const v=shell(host,title),{body,foot,dlg}=v;
