@@ -246,6 +246,46 @@ export function parseWorkshopPlainTranslation(raw,phase,full){
 
 // Scan complete top-level values. Skip markup and examples with unrelated
 // schemas. Quoted strings inside a value are opaque, including literal tags.
+// Classify an unfinished fragment by its grammar, independently of engine error text.
+// The completed probe is never returned as a response or used for recovery.
+function incompleteJsonPrefix(body){
+    const closers=[];
+    let quoted=false,escape=-1;
+    for(let i=0;i<body.length;i++){
+        const c=body[i];
+        if(quoted){
+            if(escape===i-1)continue;
+            if(c==='\\')escape=i;
+            else if(c==='"')quoted=false;
+        }else if(c==='"')quoted=true;
+        else if(c==='{'||c==='[')closers.push(c==='{'?'}':']');
+        else if((c==='}'||c===']')&&closers.pop()!==c)return false;
+    }
+    if(!closers.length)return false;
+    const close=closers.reverse().join('');
+    let tail='';
+    if(quoted){
+        const partial=escape<0?'':body.slice(escape+1);
+        if(escape===body.length-1)tail='\\';
+        else if(/^u[\da-f]{0,3}$/i.test(partial))tail='0'.repeat(5-partial.length);
+        tail+='"';
+    }else{
+        const last=body.trimEnd().at(-1);
+        if(last===':')tail='null';
+        else if(last===',')tail=close[0]==='}'?'"":null':'null';
+        else if(/(?:[.\d][eE][+-]?|\d\.|-)$/.test(body))tail='0';
+        else{
+            const word=/[a-z]{1,4}$/.exec(body)?.[0];
+            if(word)tail=['true','false','null'].find(value=>value.startsWith(word))?.slice(word.length)??'';
+        }
+    }
+    const probe=body+tail;
+    try{JSON.parse(probe+close);return true;}catch{
+        if(close[0]!=='}'||!probe.trimEnd().endsWith('"'))return false;
+        try{JSON.parse(probe+':null'+close);return true;}catch{return false;}
+    }
+}
+
 export function parseWorkshopObject(raw,phase,full,{recoverTranslations=false}={}){
     recoverTranslations=recoverTranslations&&phase==='Workshop draft translation';
     const input=answerText(raw,full).trim();
@@ -295,10 +335,7 @@ export function parseWorkshopObject(raw,phase,full,{recoverTranslations=false}={
                 starts.lastIndex=start+lines[0].length;
                 continue;
             }
-            try{JSON.parse(body);}catch(e){
-                issue=/unexpected end|unterminated/i.test(e.message)||e.message.includes('position '+body.length+' ')
-                    ?'WORKSHOP_INCOMPLETE':'MALFORMED_JSON';
-            }
+            issue=incompleteJsonPrefix(body)?'WORKSHOP_INCOMPLETE':'MALFORMED_JSON';
             if(!found)break;
             continue;
         }

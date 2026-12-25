@@ -128,3 +128,16 @@ test('read-only translation salvages complete rows from broken or truncated JSON
     assert.throws(()=>parseWorkshopPlainTranslation('<think>unfinished',phase));
     assert.throws(()=>parseWorkshopPlainTranslation('{"translations":[{"id":2,"text":"wrong"}]}',phase));
 });
+
+test('Workshop distinguishes valid JSON prefixes from syntax errors without accepting either',()=>{
+    const valid=JSON.stringify({parts:[{text:'💭 } " \\',ok:true,extra:null,score:-1.25e-7}],other:false});
+    for(let i=2;i<valid.length;i++){
+        assert.throws(()=>parseWorkshopObject(valid.slice(0,i)),{code:'STMB_SLOTH_WORKSHOP_INCOMPLETE'},'prefix '+i);
+    }
+    for(const prefix of ['{"a": [1,  ', '{"a": "\\u1a','{"parts": [ { }   ']){
+        assert.throws(()=>parseWorkshopObject(prefix),{code:'STMB_SLOTH_WORKSHOP_INCOMPLETE'});
+    }
+    for(const invalid of ['{"a": [1,]', '{"a": [1 2', '{"a": tru e', '{"a": "\\u12Z', '{"a": [1}', '{"a": [nope', '{"a": "bad\\q']){
+        assert.throws(()=>parseWorkshopObject(invalid),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    }
+});
