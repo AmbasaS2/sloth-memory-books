@@ -1,3 +1,4 @@
+import { wireValue, unsupportedOption } from './request-text.mjs';
 // Copyright (C) 2024–2026 Aiko Hanasaki
 // SPDX-License-Identifier: AGPL-3.0-only
 
@@ -130,6 +131,7 @@ function senderHarness(context, overrides = {}) {
             return source.slice(start, source.indexOf(marker.startsWith('function getStreamingFinishReason')?'\nfunction makeStreamingParseError':'\n/**', start)).replace(/^export /, '');
         }).join('\n');
     const profileError=source.slice(source.indexOf('class InvalidProfileError'),source.indexOf('function getCurrentCompletionEndpoint'));
+    Object.assign(scope, { wireValue, unsupportedOption });
     vm.runInNewContext(profileError+'\n'+functions, scope);
     return { send: scope.sendRawCompletionRequest, calls, service };
 }

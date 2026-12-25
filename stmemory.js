@@ -1,3 +1,4 @@
+import { wireValue, unsupportedOption } from './request-text.mjs';
 // Copyright (C) 2024–2026 Aiko Hanasaki
 // SPDX-License-Identifier: AGPL-3.0-only
 
@@ -431,7 +432,7 @@ async function sendViaChatCompletionService(body, signal, presetName = '', conne
         if (signal?.aborted) {
             throw error;
         }
-        if (connectionRequest || singleAttempt) {
+        if (connectionRequest || singleAttempt || !unsupportedOption(error, /ChatCompletionService/i)) {
             // A direct retry would discard the connection profile's key,
             // routing and preset, and can compound a provider rate limit.
             // ST wraps connection-profile provider failures in a generic error.
@@ -441,7 +442,7 @@ async function sendViaChatCompletionService(body, signal, presetName = '', conne
                 code:'STMB_PROVIDER_REQUEST_FAILED',status:cause?.status??error?.status,
             });
         }
-        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: ChatCompletionService request failed; falling back to STMB request path.`, error);
+        console.warn('🦥 STMemoryBooks', `${MODULE_NAME}: ChatCompletionService unavailable.`);
         return { result: null, error };
     }
     return {
@@ -659,6 +660,8 @@ export async function sendRawCompletionRequest({
         body.vertexai_express_project_id = oai_settings?.vertexai_express_project_id || '';
     }
 
+    body.messages = wireValue(body.messages);
+    if (body.json_schema) body.json_schema = wireValue(body.json_schema);
     if(beforeRequest){
         await beforeRequest({api,model:effectiveModel,body,connection,selectedCustomConnection,chatCompletionPreset});
         signal?.throwIfAborted();
@@ -1232,10 +1235,7 @@ function shouldFallbackFromStructuredOutput(error) {
         error?.rawResponse,
     ].map(value => String(value || '')).join('\n').toLowerCase();
 
-    return combinedText.includes('response_format')
-        || combinedText.includes('json_schema')
-        || combinedText.includes('json_object')
-        || combinedText.includes('structured output');
+    return unsupportedOption({ message: combinedText, cause: error }, /response_format|json_schema|json_object|structured output/i);
 }
 
 export function assertProviderDidNotTruncate(providerResponse, rawText, sloth = false) {

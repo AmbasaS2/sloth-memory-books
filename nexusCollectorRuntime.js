@@ -1,3 +1,4 @@
+import { wireText } from './request-text.mjs';
 import {sceneStudio} from './slothSceneStudio.js';
 import {storedSceneCatalog,inspectStoredSceneSelection,stageStoredSceneEdit,listStoredWorkshopArchives,stageStoredWorkshopArchiveCleanup} from './nexusWorkshopSceneEdit.js';
 import {parseWorkshopSelection,workshopSelectionOverlaps,selectAllWorkshopRows,collectWorkshopDrafts,stageWorkshopBatch} from './slothWorkshopBatch.js';
@@ -1977,7 +1978,7 @@ async function googleCollectionPreview(sources,locale,signal,verify,onTranslated
         const timer=setTimeout(stop,15000);
         try{
             const response=await fetch('/api/translate/google',{method:'POST',headers:getRequestHeaders(),
-                body:JSON.stringify({text,lang}),signal:timeout.signal});
+                body:JSON.stringify({text:wireText(text),lang}),signal:timeout.signal});
             if(!response.ok){
                 if(response.status>=400&&response.status<500&&![408,413].includes(response.status))blocked=true;
                 return '';

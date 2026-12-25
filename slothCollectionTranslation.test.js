@@ -1,3 +1,4 @@
+import { wireText } from './request-text.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -46,7 +47,7 @@ test('collection translation can be retried after a failed request',async()=>{
 
 
 function preview(fetch){
-    const ctx={fetch,AbortController,setTimeout,clearTimeout,getRequestHeaders:()=>({})};
+    const ctx={wireText,fetch,AbortController,setTimeout,clearTimeout,getRequestHeaders:()=>({})};
     vm.runInNewContext(source.slice(source.indexOf('async function googleCollectionPreview('),
         source.indexOf('function mountCollectionTranslation(')),ctx);
     return ctx;

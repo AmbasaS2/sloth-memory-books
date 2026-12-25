@@ -1,6 +1,7 @@
 // Copyright (C) 2026 AmbasaS2
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { clipRequest, wireJson } from './request-text.mjs';
 import { classifyNexusLegacyTitle } from './nexusLegacyMigration.js';
 import { isCompletedSceneEntry } from './nexusSceneRotation.js';
 import { usesSlothBranchBooks, slothBranchSideStorageKey, sameSlothBranchSideOwner } from './slothBranchPolicy.js';
@@ -286,9 +287,9 @@ export function buildSlothSideReference(scene, nexus) {
     active.sort((a,b) => Number(primary(b.comment)) - Number(primary(a.comment)));
     for (const entry of active) {
         if (!remaining) break;
-        const content = entry.content.slice(0, remaining);
+        const content = clipRequest(entry.content, remaining);
         remaining -= content.length;
-        references.push({title: String(entry.comment ?? '').slice(0, 160), content});
+        references.push({title: clipRequest(String(entry.comment ?? ''), 160), content});
     }
-    return JSON.stringify({savedScene: String(scene?.content ?? ''), nexus: references});
+    return wireJson({savedScene: String(scene?.content ?? ''), nexus: references});
 }
