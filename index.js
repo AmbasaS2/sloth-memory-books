@@ -14226,23 +14226,23 @@ function closeSlothRecallPickers(root, except=null) {
 }
 
 function mountCollectionPreviewSetting(root,options,t){
-    const anchor=root.querySelector('.sloth_mb-sloth-hide-setting');
-    if(!anchor||root.querySelector('#sloth_mb-preview-engine'))return;
+    if(root.querySelector('#sloth_mb-preview-engine'))return;
+    const anchor=root.querySelector('#sloth_mb-translate-collected')?.closest('.sloth_mb-sloth-help-row')
+        ??root.querySelector('.sloth_mb-sloth-hide-setting');
+    if(!anchor)return;
     const doc=root.ownerDocument;
-    const row=doc.createElement('div'),label=doc.createElement('label'),select=doc.createElement('select'),note=doc.createElement('small');
-    select.id='sloth_mb-preview-engine';
-    select.className='text_pole';
-    label.htmlFor=select.id;
-    label.textContent=t('Collection preview translation','sloth_mb_PreviewEngine');
-    for(const [key,name] of [['ai','AI'],['google',t('Google Translate','sloth_mb_PreviewGoogle')]]){
-        const option=doc.createElement('option');
-        option.value=key;option.textContent=name;select.append(option);
-    }
-    select.value=options?.collectionPreviewEngine==='google'?'google':'ai';
-    note.id=select.id+'-help';
-    select.setAttribute('aria-describedby',note.id);
-    note.textContent=t('Google sends preview text to Google when you translate. Only originals are saved. Lore Manager translates separately according to its settings.','sloth_mb_PreviewNotice');
-    row.append(label,select,note);anchor.before(row);
+    const row=doc.createElement('div'),note=doc.createElement('small');
+    row.className='sloth_mb-sloth-help-row';
+    row.innerHTML='<label class="checkbox_label"><input id="sloth_mb-preview-engine" type="checkbox" aria-describedby="sloth_mb-preview-engine-help"> <span></span></label> <button type="button" class="sloth_mb-sloth-info" aria-expanded="false" aria-controls="sloth_mb-preview-engine-help"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>';
+    const caption=t('Use Google Translate for previews','sloth_mb_PreviewEngine');
+    row.querySelector('input').checked=options?.collectionPreviewEngine==='google';
+    row.querySelector('span').textContent=caption;
+    row.querySelector('button').setAttribute('aria-label',caption);
+    note.id='sloth_mb-preview-engine-help';
+    note.className='sloth_mb-sloth-help';
+    note.hidden=true;
+    note.textContent=t('When checked, translating a collection preview sends the text to Google. Uncheck to use AI. Only originals are saved. Lore Manager translates separately according to its settings when Google previews are used.','sloth_mb_PreviewNotice');
+    anchor.before(row,note);
 }
 function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
   if (!popupInstance?.dlg) return;
@@ -14689,7 +14689,7 @@ function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
       return;
     }
     if (e.target.matches('#sloth_mb-preview-engine')) {
-      settings.moduleSettings.collectionPreviewEngine=e.target.value==='google'?'google':'ai';
+      settings.moduleSettings.collectionPreviewEngine=e.target.checked?'google':'ai';
       await saveSettings();
       return;
     }

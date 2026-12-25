@@ -2886,9 +2886,8 @@
   "sloth_mb_SlothRunSavedHidden": "저장 및 숨김 범위",
   "sloth_mb_SlothRunProposedHide": "숨김 예정",
   "sloth_mb_Workshop_TranslationRequest": "번역 요청 중 ({{count}}회차)",
-  "sloth_mb_PreviewEngine": "수집 결과 미리보기 번역 방식",
-  "sloth_mb_PreviewGoogle": "Google 번역",
-  "sloth_mb_PreviewNotice": "Google 번역을 선택하고 번역을 누르면 미리보기 원문이 Google에 전송돼요. 원문만 저장하며 로어 매니저는 설정에 따라 따로 번역해요.",
+  "sloth_mb_PreviewEngine": "미리보기 Google 번역 사용",
+  "sloth_mb_PreviewNotice": "체크하면 수집 결과를 번역할 때 원문이 Google에 전송됩니다. 체크를 해제하면 기존 AI 번역을 사용합니다. 로어북에는 원문만 저장되며, Google 미리보기 사용 시 로북매는 설정에 따라 따로 번역합니다.",
   "sloth_mb_Workshop_PreviewRepair": "번역 보정 중",
   "sloth_mb_PreviewUnavailable": "Google 번역을 사용할 수 없습니다. 원문은 그대로 유지됩니다."
 }
