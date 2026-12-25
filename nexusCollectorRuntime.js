@@ -1951,14 +1951,101 @@ async function loadWorkshopStoredLookup(ref,cache,loadedBooks=[],bookNames=null)
     if(cache)workshopStoredLookups.set(cache,{scope,pending});
     return pending;
 }
-function createCollectionTranslationProgress(root,signal,isClosed,workshopText,toastr,sources,onTranslated){
+async function googleCollectionPreview(sources,locale,signal,verify,onTranslated){
+    const tag=String(locale||'en').toLowerCase().replaceAll('_','-');
+    const lang=tag.startsWith('zh')?(/-(tw|hk|hant)/.test(tag)?'zh-TW':'zh-CN'):tag.split('-')[0];
+    const result=Array(sources.length).fill(null),jobs=[];
+    const separator='\n|||72391|||\n';
+    let size=0,group=[],blocked=false;
+    for(const [index,text] of sources.entries()){
+        if(group.length&&(group.length>=4||size+text.length+separator.length>1800)){
+            jobs.push(group);group=[];size=0;
+        }
+        group.push(index);
+        size+=text.length+separator.length;
+    }
+    if(group.length)jobs.push(group);
+    const controller=new AbortController();
+    const abort=()=>controller.abort();
+    const check=()=>{signal?.throwIfAborted();controller.signal.throwIfAborted();verify();};
+    async function send(text){
+        check();
+        const timeout=new AbortController();
+        const stop=()=>timeout.abort();
+        controller.signal.addEventListener('abort',stop,{once:true});
+        const timer=setTimeout(stop,15000);
+        try{
+            const response=await fetch('/api/translate/google',{method:'POST',headers:getRequestHeaders(),
+                body:JSON.stringify({text,lang}),signal:timeout.signal});
+            if(!response.ok){
+                if([401,403,404,429].includes(response.status))blocked=true;
+                return '';
+            }
+            let value=await response.text();
+            if(response.headers?.get('content-type')?.includes('application/json')){
+                const parsed=JSON.parse(value);
+                value=typeof parsed==='string'?parsed:parsed?.translatedText??parsed?.translation??parsed?.text;
+            }
+            return typeof value==='string'&&!/^\s*<(?:!doctype|html)\b/i.test(value)?value.trim():'';
+        }catch{check();return '';}
+        finally{clearTimeout(timer);controller.signal.removeEventListener('abort',stop);}
+    }
+    async function single(text){
+        const values=[];
+        while(text.length){
+            if(blocked)return '';
+            let at=text.length;
+            if(at>1800){
+                at=Math.max(text.lastIndexOf('\n',1799),text.lastIndexOf(' ',1799))+1;
+                if(at<900)at=/[\uD800-\uDBFF]/.test(text[1799])?1799:1800;
+            }
+            const value=await send(text.slice(0,at));
+            if(!value)return '';
+            values.push(value);text=text.slice(at);
+        }
+        return values.join(' ');
+    }
+    function accept(i,value){
+        check();
+        if(!value)return;
+        result[i]=value;
+        onTranslated([sources[i]],[value]);
+    }
+    async function worker(){
+        while(jobs.length&&!blocked){
+            const ids=jobs.shift();
+            if(ids.length>1&&!ids.some(i=>sources[i].includes('72391'))){
+                const reply=await send(ids.map(i=>sources[i]).join(separator));
+                check();
+                if(!reply)continue;
+                const fields=reply.split(/\s*\|\s*\|\s*\|\s*72391\s*\|\s*\|\s*\|\s*/).map(v=>v.trim());
+                if(fields.length===ids.length&&fields.every(v=>v&&!v.includes('72391'))){
+                    ids.forEach((i,n)=>accept(i,fields[n]));
+                    continue;
+                }
+            }
+            for(const i of ids)accept(i,await single(sources[i]));
+        }
+    }
+    signal?.addEventListener('abort',abort,{once:true});
+    try{
+        check();
+        await Promise.all([worker(),worker()]);
+        check();
+        if(!result.some(Boolean))throw Object.assign(new Error('Google preview unavailable'),{code:'STMB_GOOGLE_PREVIEW'});
+        return result;
+    }finally{abort();signal?.removeEventListener('abort',abort);}
+}
+function createCollectionTranslationProgress(root,signal,isClosed,workshopText,toastr,sources,onTranslated,google){
     const pending=new Set(sources);
     const total=pending.size;
     const label=workshopText('Translating','Translating…').replace(/(?:…|\.{3})\s*$/,'').trimEnd();
-    let notice,finished=false;
+    let notice,finished=false,requests=0;
+    const repair=workshopText('PreviewRepair','Correcting translation');
     function render(){
         if(finished||isClosed()||signal?.aborted)return;
-        const message=label+' ('+(total-pending.size)+'/'+total+')';
+        const message=!google&&requests<2?label+'…':
+            (google?label:repair)+' ('+(total-pending.size)+'/'+total+')';
         const button=root.querySelector('[data-collection-translate-all]');
         if(button)button.textContent=message;
         if(notice)notice.find?.('.toast-message')?.text?.(message);
@@ -1967,11 +2054,12 @@ function createCollectionTranslationProgress(root,signal,isClosed,workshopText,t
     }
     render();
     return {
+        next(){if(++requests===2)render();},
         translated(keys,values){
             onTranslated?.(keys,values);
             const before=pending.size;
             for(const key of keys)pending.delete(key);
-            if(before!==pending.size)render();
+            if((google||requests>1)&&before!==pending.size)render();
         },
         finish(){
             finished=true;
@@ -2049,7 +2137,8 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
         if(typeof slothDebug!=='undefined')slothDebug.error('translation.failed',error,{operation:phase==='reverse'?'reverse':'translation'});
         const tooLarge=['STMB_SLOTH_INPUT_BUDGET','STMB_SLOTH_TRANSLATION_OUTPUT_BUDGET','PROVIDER_TRUNCATION','PROVIDER_TRUNCATION_FLAG','STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'].includes(error?.code);
         const invalid=['STMB_SLOTH_TRANSLATION_INVALID','STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_SCHEMA','STMB_SLOTH_WORKSHOP_EXTRACTION','STMB_SLOTH_EMPTY_RESPONSE'].includes(error?.code);
-        const message=error?.code==='STMB_SLOTH_TRANSLATION_PARTIAL'?
+        const message=error?.code==='STMB_GOOGLE_PREVIEW'?t('Google Translate is unavailable. The original text is unchanged.','sloth_mb_PreviewUnavailable'):
+            error?.code==='STMB_SLOTH_TRANSLATION_PARTIAL'?
             workshopText('PartialPreview','Some items could not be translated and are shown in the original language. Only the originals will be saved.'):
             error?.code==='STMB_SLOTH_TRANSLATION_AMBIGUOUS_EDIT'?
             t('Identical translated paragraphs cannot be matched safely. Please edit the original for this change.','sloth_mb_Workshop_AmbiguousEdit'):
@@ -2063,6 +2152,7 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
     const translationStatus=proposal?document.createElement('small'):null;
     let showProposalProgress,finishCollectionTranslation;
     const collectionReview=!!collectionRoot;
+    const googlePreview=collectionReview&&extension_settings.sloth_mb?.moduleSettings?.collectionPreviewEngine==='google';
     const renderMarkdown=(workshop||collectionReview)?createSlothHealthMarkdownRenderer(showdown.Converter,(value,options)=>DOMPurify.sanitize(value,{
         ...options,ALLOW_DATA_ATTR:false,ALLOW_ARIA_ATTR:false,FORBID_ATTR:[...options.FORBID_ATTR,'id','class','name'],
         FORBID_TAGS:[...options.FORBID_TAGS,'img','video','audio','source','picture','svg','math'],
@@ -2077,7 +2167,7 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
     }
     const session=createSlothWorkshopTranslationSession({
         onStoredAvailability:available=>{if(originalToggle)originalToggle.hidden=!available;},
-        signal,locale,proposal,cache:translationCache,verifyOrigin:verify,renderMarkdown,progressivePage:collectionReview,
+        signal,locale,proposal,cache:googlePreview?undefined:translationCache,verifyOrigin:verify,renderMarkdown,progressivePage:collectionReview,
         onStart:startSlothTranslationNotice,onPreview:showSlothTranslationPreviewNotice,
         onReverseStart:()=>startSlothProgressNotice(t('Translating edited paragraphs back…','sloth_mb_Workshop_ReverseProgress')),
         labels:{translate:t('Translate','sloth_mb_SlothHealthViewTranslation'),
@@ -2086,11 +2176,12 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
             discard:t('Discard translation edits','sloth_mb_Workshop_DiscardTranslationEdits')},
         request:async(sources,requestSignal,onTranslated)=>{
             showProposalProgress?.();
-            const progress=collectionReview?createCollectionTranslationProgress(collectionRoot,requestSignal,()=>closed,workshopText,toastr,sources,onTranslated):null;
+            const progress=collectionReview?createCollectionTranslationProgress(collectionRoot,requestSignal,()=>closed,workshopText,toastr,sources,onTranslated,googlePreview):null;
             if(progress)finishCollectionTranslation=progress.finish;
             try{
+                if(googlePreview)return await googleCollectionPreview(sources,locale,requestSignal,verify,progress.translated);
                 return await translateSlothWorkshopDrafts({
-                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated:progress?.translated??onTranslated,allowPartial:true});
+                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated:progress?.translated??onTranslated,allowPartial:true,onRequest:progress?.next});
             }finally{progress?.finish();if(finishCollectionTranslation===progress?.finish)finishCollectionTranslation=undefined;}
         },
         reverseRequest:workshop?(tasks,requestSignal)=>translateSlothWorkshopEdits({

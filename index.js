@@ -14225,6 +14225,25 @@ function closeSlothRecallPickers(root, except=null) {
   }
 }
 
+function mountCollectionPreviewSetting(root,options,t){
+    const anchor=root.querySelector('.sloth_mb-sloth-hide-setting');
+    if(!anchor||root.querySelector('#sloth_mb-preview-engine'))return;
+    const doc=root.ownerDocument;
+    const row=doc.createElement('div'),label=doc.createElement('label'),select=doc.createElement('select'),note=doc.createElement('small');
+    select.id='sloth_mb-preview-engine';
+    select.className='text_pole';
+    label.htmlFor=select.id;
+    label.textContent=t('Collection preview translation','sloth_mb_PreviewEngine');
+    for(const [key,name] of [['ai','AI'],['google',t('Google Translate','sloth_mb_PreviewGoogle')]]){
+        const option=doc.createElement('option');
+        option.value=key;option.textContent=name;select.append(option);
+    }
+    select.value=options?.collectionPreviewEngine==='google'?'google':'ai';
+    note.id=select.id+'-help';
+    select.setAttribute('aria-describedby',note.id);
+    note.textContent=t('Google sends preview text to Google when you translate. Only originals are saved. Lore Manager translates separately according to its settings.','sloth_mb_PreviewNotice');
+    row.append(label,select,note);anchor.before(row);
+}
 function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
   if (!popupInstance?.dlg) return;
 
@@ -14450,7 +14469,7 @@ function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
     // Note: Manual lorebook and profile management buttons are now handled via customButtons
   });
 
-  // Handle change events using delegation
+  mountCollectionPreviewSetting(popupElement,extension_settings.sloth_mb?.moduleSettings,translate);
   popupElement.addEventListener("change", async (e) => {
     const settings = initializeSettings();
 
@@ -14666,6 +14685,11 @@ function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
         updateSharedMemorySetting(settings,'slothMemoryReminderInterval',interval,popupElement);e.target.value=String(interval);
       }
       checkSlothMemoryReminders({refresh:true});
+      await saveSettings();
+      return;
+    }
+    if (e.target.matches('#sloth_mb-preview-engine')) {
+      settings.moduleSettings.collectionPreviewEngine=e.target.value==='google'?'google':'ai';
       await saveSettings();
       return;
     }
