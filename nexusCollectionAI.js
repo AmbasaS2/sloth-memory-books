@@ -863,6 +863,7 @@ export async function composeWholeSlothCollection(options) {
         ], ['sceneTranscript','Original source messages (use each record’s id as its original message number):',source],
         ['instructions',...(useBuiltInWriting && r07Closing ? [r07Closing] : [])],
     ]);
+    if(options.previewOnly===true)return prompt;
     let inputTokens=null,inputTokensExact=false;
     const ask=requester(profile,settings,signal,true,(usage,phase,estimate)=>{
         if(phase!=='Single collection')return;
@@ -1340,11 +1341,11 @@ export async function translateSlothSideDraft({source,locale,profile,settings,si
 // Explicit grouped preview. Locally recover complete mappings, correct missing
 // fields only, then use a bounded single-field fallback. Saved originals and
 // the reverse-edit path never consume partially recovered translations.
-export async function translateSlothWorkshopDrafts({sources,locale,profile,settings,signal,verifyOrigin=()=>{},onTranslated,allowPartial=false,onRequest}){
+export async function translateSlothWorkshopDrafts({sources,locale,profile,settings,signal,verifyOrigin=()=>{},onTranslated,allowPartial=false,onRequest,onStage}){
     verifyOrigin();
     const ask=requester(profile,settings,signal,true,()=>{},verifyOrigin);
     return recoverSlothWorkshopTranslationParts(sources,{
-        signal,onTranslated,allowPartial,
+        signal,onTranslated,allowPartial,onStage,
         request:async(parts,correction)=>{
             verifyOrigin();
             const prompt=buildWorkshopDraftTranslationPrompt(parts,locale,correction);

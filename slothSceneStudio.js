@@ -1,7 +1,7 @@
 import {mountPromptLibrary,mountSlothCollectionPrompts,mountSlothSidePromptSettings} from './slothSettingsDialogs.js';
 import {extension_settings} from '../../../extensions.js';
 import {getCurrentLocale} from '../../../i18n.js';
-import {saveSettings} from '../../../../script.js';
+import {commitPromptSettings} from './slothPromptWrites.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 // Only the settings buttons are mounted eagerly. No chat reads or background jobs.
 export function sceneStudio(){
@@ -148,13 +148,14 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
         return b;
     }
     function mountScene(target,key,initial,oneRun){
-        const {list,active}=presets(key);
         const idOf=id=>id||'@default';
-        const records=list.map(item=>({...item,id:idOf(item.id),builtin:!item.id}));
-        const persist=async(items,id)=>{
-            const prefs=settings(),previous=prefs.sceneWriting;
-            prefs.sceneWriting={...previous,[key]:{items,active:id}};
-            try{await saveSettings();}catch(error){prefs.sceneWriting=previous;throw error;}
+        function snapshot(){
+            const {list,active}=presets(key);
+            return {records:list.map(item=>({...item,id:idOf(item.id),builtin:!item.id})),appliedId:idOf(active.id)};
+        }
+        const persist=(items,id)=>{
+            const prefs=settings();
+            return commitPromptSettings(prefs,{sceneWriting:{...prefs.sceneWriting,[key]:{...prefs.sceneWriting?.[key],items,active:id}}});
         };
         target.studioConfig={
             suffix:'studio-'+key,scene:key,oneRun,initial:idOf(choice(key,initial).id),
@@ -166,14 +167,13 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
             },
             
         };
-        mountPromptLibrary({target,title:labels[key]+tr(' 프롬프트',' prompt'),records,
-            appliedId:idOf(active.id),format:'sloth-scene-writing-v1',
+        mountPromptLibrary({target,title:labels[key]+tr(' 프롬프트',' prompt'),snapshot,...snapshot(),format:'sloth-scene-writing-v1',
             async save(draft,activate){
                 const id=draft.id||'user-'+crypto.getRandomValues(new Uint32Array(4)).join('-');
                 const {list,active}=presets(key);
                 const items=list.slice(1);
                 if(id!=='@default'){
-                    const next={id,name:draft.name,text:draft.text};
+                    const next={...items.find(p=>p.id===id),id,name:draft.name,text:draft.text};
                     const pos=items.findIndex(p=>p.id===id);
                     if(pos<0)items.push(next);else items[pos]=next;
                 }
@@ -244,6 +244,7 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
             body.append(slot);
             if(key==='summary'){
                 if(!slot.firstElementChild)mountSlothCollectionPrompts(slot,extension_settings.sloth_mb);
+                else slot.studioState?.refresh();
             }else if(key==='side'){
                 slot.studioConfig={side:true,suffix:'studio-side'};
                 mountSlothSidePromptSettings(slot,extension_settings.sloth_mb);

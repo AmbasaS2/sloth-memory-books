@@ -230,7 +230,7 @@ test('length presets are immutable built-ins, preserve default and custom settin
     assert.equal(getActiveSlothSummaryPreset(settings).text,'Own instructions');
     const ui=readFileSync(new URL('./slothSettingsDialogs.js',import.meta.url),'utf8');
     assert.match(ui,/SLOTH_BUILTIN_SUMMARY_PRESETS\.map/);
-    assert.match(ui,/records\.filter\(record=>!isSlothBuiltinSummaryPresetId\(record\.id\)/);
+    assert.match(ui,/\.filter\(item=>!isSlothBuiltinSummaryPresetId\(item\?\.id\)/);
     for(const locale of ['de-de','es-es','fr-fr','id-id','ja-jp','ko-kr','ms-my','pt-br','ru-ru','zh-cn','zh-tw']){
         const labels=JSON.parse(readFileSync(new URL('./locales/'+locale+'.json',import.meta.url),'utf8'));
         for(const record of SLOTH_BUILTIN_SUMMARY_PRESETS)assert.ok(labels['sloth_mb_'+record.nameKey],locale+' '+record.nameKey);

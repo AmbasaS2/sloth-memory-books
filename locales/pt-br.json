@@ -2884,5 +2884,11 @@
     "sloth_mb_Runtime_ManualLorebookSet": "Memory Books deste chat definido como \"{{name}}\".",
     "sloth_mb_Runtime_ManualLorebookChanged": "Lorebook atribuído manualmente alterado para {{name}}.",
     "sloth_mb_SlothProviderContextRejected": "O provedor de IA selecionado rejeitou a solicitação por exceder o limite de contexto.",
-    "sloth_mb_SlothRunUnclassified": "Mensagens não classificadas pela IA (não coletadas)"
+    "sloth_mb_SlothRunUnclassified": "Mensagens não classificadas pela IA (não coletadas)",
+    "sloth_mb_PromptConflict": "O prompt mudou em outra janela. Copie o rascunho ou reabra o gerenciador.",
+    "sloth_mb_PreviewEngine": "Usar o Google Tradutor na prévia",
+    "sloth_mb_PreviewNotice": "O texto só é enviado ao Google ao solicitar tradução. Se desativado, usa IA. Só o original é salvo. Com o Google, o Lorebook Manager traduz separadamente conforme as configurações.",
+    "sloth_mb_Workshop_PreviewRepair": "Corrigindo tradução",
+    "sloth_mb_PreviewUnavailable": "Google Tradutor indisponível. O original foi mantido.",
+    "sloth_mb_ExpandResponseFormat": "Ampliar formato da resposta"
 }

@@ -2885,5 +2885,11 @@
     "sloth_mb_Runtime_ManualLorebookSet": "このチャットのメモリブックを「{{name}}」に設定しました。",
     "sloth_mb_Runtime_ManualLorebookChanged": "手動指定のロアブックを{{name}}に変更しました。",
     "sloth_mb_SlothProviderContextRejected": "選択したAIプロバイダーがコンテキスト上限超過で要求を拒否しました。",
-    "sloth_mb_SlothRunUnclassified": "AIが分類できなかったメッセージ（未収集）"
+    "sloth_mb_SlothRunUnclassified": "AIが分類できなかったメッセージ（未収集）",
+    "sloth_mb_PromptConflict": "別の画面で変更されました。下書きをコピーするか、管理画面を開き直してください。",
+    "sloth_mb_PreviewEngine": "プレビューに Google 翻訳を使用",
+    "sloth_mb_PreviewNotice": "翻訳を依頼したときだけ原文を Google に送ります。オフの場合は AI を使います。保存するのは原文だけです。Google 翻訳とは別に、設定に応じて Lorebook Manager が翻訳します。",
+    "sloth_mb_Workshop_PreviewRepair": "翻訳を修正中",
+    "sloth_mb_PreviewUnavailable": "Google 翻訳を利用できません。原文は保持されます。",
+    "sloth_mb_ExpandResponseFormat": "応答形式を拡大"
 }

@@ -103,7 +103,7 @@ function validPreviewTranslation(source,value){
     return true;
 }
 
-export async function recoverSlothWorkshopTranslationParts(sources,{request,requestSingle,signal,onTranslated=()=>{},allowPartial=false}){
+export async function recoverSlothWorkshopTranslationParts(sources,{request,requestSingle,signal,onTranslated=()=>{},onStage,allowPartial=false}){
     const values=Array(sources.length).fill(null);
     let lastError;
     const invalid=()=>Object.assign(new Error('Invalid Workshop translation mapping.'),{code:'STMB_SLOTH_TRANSLATION_INVALID'});
@@ -126,6 +126,7 @@ export async function recoverSlothWorkshopTranslationParts(sources,{request,requ
         }catch(error){
             check();
             if(budgetCodes.has(error?.code)&&indices.length>1){
+                onStage?.(correction);
                 const middle=Math.ceil(indices.length/2);
                 await group(indices.slice(0,middle),correction);
                 await group(indices.slice(middle),correction);
@@ -140,6 +141,7 @@ export async function recoverSlothWorkshopTranslationParts(sources,{request,requ
     const missing=()=>values.flatMap((value,index)=>value===null?[index]:[]);
     await group(sources.map((_,index)=>index));
     const unresolved=missing();
+    if(unresolved.length)onStage?.(true);
     // One correction pass, with smaller groups for a malformed/short reply.
     for(let start=0;start<unresolved.length;start+=8)await group(unresolved.slice(start,start+8),true);
     // Bound the per-operation cost of individual fallback calls.

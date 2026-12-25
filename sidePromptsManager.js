@@ -1197,11 +1197,32 @@ export function clearCache() {
     publishSlothSharedTemplates({});
 }
 
+function verifySharedRevision(template,expected){
+    if(expected?.sharedOwned?(!template||expected.name!==template.name||expected.text!==template.prompt||
+        (expected.responseFormat||'')!==(template.responseFormat||'')):!!template)
+        throw Object.assign(new Error('Shared prompt changed'),{code:'PROMPT_CHANGED'});
+}
+
+// Restore only our write if saving corresponding local settings failed.
+// saveDoc compares the verified document revision before writing.
+async function finishSharedEdit(id,previous,commit){
+    if(!commit)return;
+    const doc=await loadSidePrompts();
+    try{await commit();}
+    catch(error){
+        if(previous)doc.prompts[id]=previous;
+        else delete doc.prompts[id];
+        await saveDoc(doc);
+        throw error;
+    }
+}
+
 /** Explicit Sloth save only. Never changes another template with a colliding key. */
-export async function saveSlothSharedSideTemplate({id,name,text,responseFormat}) {
+export async function saveSlothSharedSideTemplate({id,name,text,responseFormat},expected,commit) {
     clearCache();
     const sourceDoc=await loadSidePrompts();
     const current=sourceDoc.prompts[id];
+    verifySharedRevision(current,expected);
     if(current && current.settings?.slothSharedPresetId!==id)
         throw new Error('The shared library already contains a different prompt with this ID.');
     const key=await upsertTemplate({key:id,name,prompt:text,responseFormat,
@@ -1209,12 +1230,14 @@ export async function saveSlothSharedSideTemplate({id,name,text,responseFormat})
         settings:{slothSharedPresetId:id}},sourceDoc);
     clearCache();const saved=await getTemplate(key);
     if(saved?.prompt!==text||saved?.name!==name||saved?.responseFormat!==(responseFormat||'')||saved?.settings?.slothSharedPresetId!==id)throw new Error('Shared prompt save could not be verified. The local preset was retained.');
+    await finishSharedEdit(id,current,commit);
     try{window.dispatchEvent(new CustomEvent('sloth_mb-sideprompts-updated'));}catch{}
     return key;
 }
-export async function removeSlothSharedSideTemplate(id) {
+export async function removeSlothSharedSideTemplate(id,expected,commit) {
     clearCache();
     const data=await loadSidePrompts(), template=data.prompts[id];
+    if(expected)verifySharedRevision(template,expected);
     if(!template || template.settings?.slothSharedPresetId!==id)
         throw new Error('Use the Original template manager for this shared prompt.');
     if(template.enabled || Object.values(data.sets||{}).some(set=>set.items.some(item=>item.promptKey===id)))
@@ -1223,5 +1246,6 @@ export async function removeSlothSharedSideTemplate(id) {
     delete data.prompts[id];
     try{await saveDoc(data);}catch(error){data.prompts[id]=previous;throw error;}
     clearCache();if(await getTemplate(id))throw new Error('Shared prompt deletion could not be verified.');
+    await finishSharedEdit(id,previous,commit);
     try{window.dispatchEvent(new CustomEvent('sloth_mb-sideprompts-updated'));}catch{}
 }

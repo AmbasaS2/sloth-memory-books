@@ -94,21 +94,23 @@ test('summary manager can open independently and keeps earlier instructions alon
 });
 
 test('expanded summary uses the collection response schema without an AI request',async()=>{
-    const start=source.indexOf('export async function composeSingleSlothCollection(');
+    const start=source.indexOf('export async function composeWholeSlothCollection(');
     const compose=vm.runInNewContext('('+source.slice(start+7,source.indexOf('\n}',start)+2)+')',{
         isSlothRecallScene:()=>false,getActiveSlothSummaryPreset:s=>s.moduleSettings.slothSummaryPresets[0],
         DEFAULT_SLOTH_COLLECTION_PROMPTS:{plan:'Classify'},compact:JSON.stringify,
-        SCENE_KEYWORD_GUIDANCE:'Keywords',slothNexusGuidance:()=> 'Nexus',renderPromptBlocks
+        SCENE_KEYWORD_GUIDANCE:'Keywords',wholeSlothNexusGuidance:()=> 'Nexus',renderPromptBlocks
     });
     const module=readFileSync(new URL('./slothPromptExpansion.js',import.meta.url),'utf8');
     const i=module.indexOf('async function previewSlothWriting(');
-    const preview=vm.runInNewContext('('+module.slice(i,module.indexOf('\n}',i)+2)+')',{composeSingleSlothCollection:compose});
+    const preview=vm.runInNewContext('('+module.slice(i,module.indexOf('\n}',i)+2)+')',{composeWholeSlothCollection:compose});
     for(const boundedWriting of [true,false]){
         const result=await preview('summary',{boundedWriting},'DRAFT','','',{moduleSettings:{}});
         const schema=JSON.parse(result.format);
         assert.equal(schema.events.length,2);
         assert.equal(schema.events[1].complete,false);
-        assert.ok(Array.isArray(schema.edits));
+        assert.equal(schema.edits[0].uid,7);
+        assert.equal(schema.edits[1].action,'create');
+        assert.equal(schema.edits[1].kind,'lt');
         assert.match(result.full,/DRAFT/);
         assert.match(result.full,/Message 1/);
     }

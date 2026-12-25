@@ -2885,5 +2885,11 @@
     "sloth_mb_Runtime_ManualLorebookSet": "Memory Books chat ini diatur ke \"{{name}}\".",
     "sloth_mb_Runtime_ManualLorebookChanged": "Lorebook yang ditetapkan manual diubah ke {{name}}.",
     "sloth_mb_SlothProviderContextRejected": "Penyedia AI yang dipilih menolak permintaan karena batas konteks terlampaui.",
-    "sloth_mb_SlothRunUnclassified": "Pesan yang tidak diklasifikasikan AI (belum dikumpulkan)"
+    "sloth_mb_SlothRunUnclassified": "Pesan yang tidak diklasifikasikan AI (belum dikumpulkan)",
+    "sloth_mb_PromptConflict": "Prompt berubah di jendela lain. Salin draf atau buka kembali pengelola.",
+    "sloth_mb_PreviewEngine": "Gunakan Google Terjemahan untuk pratinjau",
+    "sloth_mb_PreviewNotice": "Teks dikirim ke Google hanya saat terjemahan diminta. Jika nonaktif, AI digunakan. Hanya teks asli disimpan. Jika memakai Google, Lorebook Manager menerjemahkan terpisah sesuai pengaturan.",
+    "sloth_mb_Workshop_PreviewRepair": "Memperbaiki terjemahan",
+    "sloth_mb_PreviewUnavailable": "Google Terjemahan tidak tersedia. Teks asli dipertahankan.",
+    "sloth_mb_ExpandResponseFormat": "Perbesar format respons"
 }

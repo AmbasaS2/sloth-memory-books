@@ -7,6 +7,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.110
+
+- Keep independent prompt edits across settings and Memory Workshop. If a prompt changed elsewhere, the editor keeps the draft for review.
+- Preview the collection prompt with sample messages and see both Nexus update and creation examples.
+- Count completed texts in split previews. Google Translate can retry missing items without replacing successful translations.
+
+- 설정과 기억 정비소에서 각각 저장한 프롬프트를 보존합니다. 같은 항목이 다른 창에서 바뀌면 초안을 유지하고 알려 드립니다.
+- 예시 메시지로 전체 수집 프롬프트를 확인하고 Nexus 수정과 생성 예시를 볼 수 있습니다.
+- 분할 번역은 완료된 원문 수를 표시합니다. Google 미리보기에서 실패한 항목만 제한적으로 다시 시도합니다.
+
 ## 9.5.0-ambasa.109
 
 - Inspect Instructions, Response format and Full prompt in the expanded editor. Custom Side formats can be edited. Apply changes before saving in the main editor.

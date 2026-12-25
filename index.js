@@ -12144,8 +12144,8 @@ async function showSlothTutorial(workspace) {
             "Review"
           ],
           "body": [
-            "전체 번역으로 Scene과 Nexus 변경안을 읽어 보세요. 고급 설정 → 기억 관리에서 미리보기 Google 번역 사용을 켜면 번역할 때 원문이 Google로 전송돼요. 저장은 원문으로 해요.",
-            "Translate all previews Scenes and Nexus changes. With Google previews enabled under Advanced settings → Memory, translating sends the source text to Google. Only originals are saved."
+            "전체 번역으로 Scene과 Nexus 변경안을 읽어 보세요. 고급 설정 → 기억 관리에서 미리보기 Google 번역 사용을 켜면 번역할 때 원문이 Google로 전송돼요. 번역 보정은 빠진 항목만 다시 시도해요. 저장은 원문으로 해요.",
+            "Translate all previews Scenes and Nexus changes. With Google previews enabled under Advanced settings → Memory, translating sends the source text to Google. Correction retries missing items only. Only originals are saved."
           ]
         },
         {

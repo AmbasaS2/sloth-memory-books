@@ -2,7 +2,7 @@
 import {extension_settings} from '../../../extensions.js';
 import {getCurrentLocale} from '../../../i18n.js';
 import {getSlothCompressionInstructions} from './nexusSceneCompression.js';
-import {composeSingleSlothCollection,composeSlothMergedScene,suggestStoredSlothSceneSplit} from './nexusCollectionAI.js';
+import {composeWholeSlothCollection,composeSlothMergedScene,suggestStoredSlothSceneSplit} from './nexusCollectionAI.js';
 import {previewSlothSidePrompt} from './sidePrompts.js';
 
 // The preview is rendered only on demand and never reads the active conversation.
@@ -11,14 +11,17 @@ export async function previewSlothWriting(kind,record,text,format,keyword,settin
     const json=data=>JSON.stringify(data,null,2);
     if(kind==='side')return {full:previewSlothSidePrompt(text,format,keyword),format};
     if(kind==='summary'){
-        const draft={...record,id:'preview-summary',text};
+        const draft={...record,id:record.builtin?record.id:'preview-summary',text};
         const previewSettings={moduleSettings:{...settings.moduleSettings,slothSummaryPresets:[draft],slothSummaryPresetId:draft.id}};
-        const full=await composeSingleSlothCollection({previewOnly:true,settings:previewSettings,
+        const full=await composeWholeSlothCollection({previewOnly:true,settings:previewSettings,
             messages:[1,2,3].map(id=>({id,name:'{{Speaker}}',mes:'{{Message '+id+'}}',is_user:id===2})),
-            characterContext:'{{Character}}',memory:{entries:{}},nexus:{entries:{}}});
+            characterContext:'{{Character}}',memory:{entries:{}},nexus:{entries:{7:{uid:7,comment:'Core Memory',content:'{{Known fact}}',key:[]}}}});
         const schema=full.match(/Schema: (\{"events":\[.*?\],"edits":\[\]\})\./);
         if(!schema)throw Error('Missing summary schema');
-        return {full,format:json(JSON.parse(schema[1]))};
+        const example=JSON.parse(schema[1]);
+        example.edits.push({uid:7,content:'Complete revised body'},
+            {action:'create',kind:'lt',title:'New subject',content:'Complete new body',keywords:['recall cue']});
+        return {full,format:json(example)};
     }
     if(kind==='compress'){
         const sample='{{Scene}} '.repeat(100);
@@ -111,11 +114,11 @@ export function mountSlothPromptExpansion(area,{kind,record,format,keyword,initi
             const example=tr('예시 입력 · 실제 대화와 API를 사용하지 않습니다.','Sample input · No live chat or API request.');
             const manual=tr('직접 선택','Manual'),auto=tr('자동 탐색','Automatic');
             if(index===2){
-                notice.textContent=example+(kind==='compress'?tr(' 1,000자 기준 55% 유지.',' 55% of 1,000 characters.'):'');
+                notice.textContent=example+(kind==='summary'?tr(' 수집 범위와 설정에 따라 기존 기억, 미완료 사건, 일회성 지침 등이 달라집니다.','Earlier memories, open events and one-time instructions depend on the source range and settings.'):kind==='compress'?tr(' 1,000자 기준 55% 유지.',' 55% of 1,000 characters.'):'');
                 out.value=kind==='merge'?manual+'\n'+data.manual+'\n\n'+auto+'\n'+data.auto:data.full;
             }else{
                 notice.textContent=locked+' · '+({
-                    summary:tr('완료된 사건과 미완료 사건의 예시입니다. edits에는 Nexus 변경 사항이 들어갑니다.','Completed and open events. Nexus changes go in edits.'),
+                    summary:tr('segments는 원문 메시지 번호 범위입니다(양 끝 포함). 미완료 사건은 결과를 생략합니다. edits는 변경이 없으면 []입니다. 수정은 기존 uid와 본문 전체, 생성은 create와 사용 가능한 kind(core, continuity, lt)를 사용합니다.','segments uses inclusive message IDs. Open events omit the outcome. Use [] for no edits, an existing uid and full content for updates, or create with an available kind (core, continuity, lt).'),
                     compress:tr('제목과 결과를 제외한 Scene 본문만 반환합니다.','Only the Scene body, without title or result.'),
                     merge:tr('자동 탐색은 병합 가능 여부도 반환합니다.','Automatic discovery also reports feasibility.'),
                     split:tr('독립된 사건 2~16개를 반환합니다. 분할할 수 없으면 빈 배열입니다.','Return 2–16 events, or an empty array if unsplittable.')

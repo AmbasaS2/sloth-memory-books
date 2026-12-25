@@ -23,6 +23,7 @@ function fixture(){
     };
     const mount=name=>(slot,actual)=>{assert.equal(actual,settings);calls.push(name);slot.firstElementChild={draft:''};};
     const bind=vm.runInNewContext(source.slice(start,end)+'\nmountSlothPromptLibraries',{
+        sceneStudio:()=>({install(root){assert.equal(root,content);}}),
         mountSlothCollectionPrompts:mount('summary'),mountSlothSidePromptSettings:mount('side'),
     });
     return {makeSlot,slots,calls,bind:()=>bind(content,settings)};

@@ -2885,5 +2885,11 @@
     "sloth_mb_Runtime_ManualLorebookSet": "Memory Books этого чата установлен на «{{name}}».",
     "sloth_mb_Runtime_ManualLorebookChanged": "Назначенный вручную лорбук изменён на {{name}}.",
     "sloth_mb_SlothProviderContextRejected": "Выбранный поставщик ИИ отклонил запрос из-за превышения лимита контекста.",
-    "sloth_mb_SlothRunUnclassified": "Сообщения, не классифицированные ИИ (не собраны)"
+    "sloth_mb_SlothRunUnclassified": "Сообщения, не классифицированные ИИ (не собраны)",
+    "sloth_mb_PromptConflict": "Инструкция изменена в другом окне. Скопируйте черновик или заново откройте редактор.",
+    "sloth_mb_PreviewEngine": "Использовать Google Переводчик для предпросмотра",
+    "sloth_mb_PreviewNotice": "Текст отправляется в Google только по запросу перевода. При отключении используется ИИ. Сохраняется только оригинал. При выборе Google программа Lorebook Manager переводит отдельно по своим настройкам.",
+    "sloth_mb_Workshop_PreviewRepair": "Исправление перевода",
+    "sloth_mb_PreviewUnavailable": "Google Переводчик недоступен. Оригинал сохранён.",
+    "sloth_mb_ExpandResponseFormat": "Развернуть формат ответа"
 }

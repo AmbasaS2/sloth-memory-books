@@ -28,7 +28,7 @@ test('memory overview opens without a single book read and cancels before hydrat
 test('workshop mode choice does not load scope on open or manual selection',async()=>{
     const calls=[],ok={},scope={};let chosen='',onChange,closing;
     const run=runInNewContext(section('async function chooseWorkshopSearchMode(','function workshopBatchRow(')+'\nchooseWorkshopSearchMode',{
-        AbortController,POPUP_RESULT:{AFFIRMATIVE:1},html:String,t:s=>s,workshopText:(_k,f)=>f,
+        sceneStudio:()=>({picker(popup){assert.ok(popup.dlg.open);}}),AbortController,POPUP_RESULT:{AFFIRMATIVE:1},html:String,t:s=>s,workshopText:(_k,f)=>f,
         workshopHeader:()=>'',workshopFooter:()=>'',workshopScopeNotice:()=>'',workshopExcerptNotice:()=> '',
         setSidePromptConfirmationAvailable:(_ok,valid)=>{ok.disabled=!valid;},
         workshopDialog:(_body,_button,opts)=>{
@@ -50,7 +50,7 @@ test('workshop mode choice does not load scope on open or manual selection',asyn
 test('auto discovery counts only after selection, and closing aborts the scope read',async()=>{
     let chosen='',onChange,controllerSignal;const ok={},scope={};let finish;
     const run=runInNewContext(section('async function chooseWorkshopSearchMode(','function workshopBatchRow(')+'\nchooseWorkshopSearchMode',{
-        AbortController,POPUP_RESULT:{AFFIRMATIVE:1},html:String,t:s=>s,workshopText:(_k,f)=>f,
+        sceneStudio:()=>({picker(popup){assert.ok(popup.dlg.open);}}),AbortController,POPUP_RESULT:{AFFIRMATIVE:1},html:String,t:s=>s,workshopText:(_k,f)=>f,
         workshopHeader:()=>'',workshopFooter:()=>'',workshopScopeNotice:()=>'',workshopExcerptNotice:()=> '',
         setSidePromptConfirmationAvailable:(_ok,valid)=>{ok.disabled=!valid;},
         workshopDialog:()=>({dlg:{open:true,querySelector:s=>s==='.popup-button-ok'?ok:s==='[data-workshop-auto-scope]'?scope:chosen?{value:chosen}:null,addEventListener:(_type,fn)=>{onChange=fn;}}}),

@@ -2885,5 +2885,11 @@
     "sloth_mb_Runtime_ManualLorebookSet": "Memory Books dieses Chats auf „{{name}}“ gesetzt.",
     "sloth_mb_Runtime_ManualLorebookChanged": "Manuell zugewiesenes Lorebook auf {{name}} geändert.",
     "sloth_mb_SlothProviderContextRejected": "Der gewählte KI-Anbieter hat die Anfrage wegen Überschreitung des Kontextlimits abgelehnt.",
-    "sloth_mb_SlothRunUnclassified": "Von der KI nicht klassifizierte Nachrichten (nicht gesammelt)"
+    "sloth_mb_SlothRunUnclassified": "Von der KI nicht klassifizierte Nachrichten (nicht gesammelt)",
+    "sloth_mb_PromptConflict": "Diese Vorlage wurde in einem anderen Fenster geändert. Kopiere den Entwurf oder öffne die Verwaltung erneut.",
+    "sloth_mb_PreviewEngine": "Google Übersetzer für die Vorschau",
+    "sloth_mb_PreviewNotice": "Erst beim Übersetzen geht der Text an Google. Sonst wird KI verwendet. Nur das Original wird gespeichert. Bei Google übersetzt Lorebook Manager je nach Einstellung separat.",
+    "sloth_mb_Workshop_PreviewRepair": "Übersetzung korrigieren",
+    "sloth_mb_PreviewUnavailable": "Google Übersetzer ist nicht verfügbar. Das Original bleibt erhalten.",
+    "sloth_mb_ExpandResponseFormat": "Antwortformat vergrößern"
 }

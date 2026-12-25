@@ -2885,5 +2885,11 @@
     "sloth_mb_Runtime_ManualLorebookSet": "已将此聊天的记忆书设置为“{{name}}”。",
     "sloth_mb_Runtime_ManualLorebookChanged": "已将手动指定世界书更改为 {{name}}。",
     "sloth_mb_SlothProviderContextRejected": "所选 AI 提供商因超出上下文限制拒绝请求。",
-    "sloth_mb_SlothRunUnclassified": "AI 未能分类的消息（未收集）"
+    "sloth_mb_SlothRunUnclassified": "AI 未能分类的消息（未收集）",
+    "sloth_mb_PromptConflict": "其他窗口已更改此提示词。请复制草稿或重新打开管理器。",
+    "sloth_mb_PreviewEngine": "使用 Google 翻译预览",
+    "sloth_mb_PreviewNotice": "仅在请求翻译时向 Google 发送原文。关闭后使用 AI。仅保存原文。使用 Google 时，世界书管理器按设置另行翻译。",
+    "sloth_mb_Workshop_PreviewRepair": "正在修正翻译",
+    "sloth_mb_PreviewUnavailable": "Google 翻译不可用。原文已保留。",
+    "sloth_mb_ExpandResponseFormat": "展开响应格式"
 }

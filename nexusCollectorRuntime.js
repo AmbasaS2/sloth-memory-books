@@ -1952,7 +1952,7 @@ async function loadWorkshopStoredLookup(ref,cache,loadedBooks=[],bookNames=null)
     if(cache)workshopStoredLookups.set(cache,{scope,pending});
     return pending;
 }
-async function googleCollectionPreview(sources,locale,signal,verify,onTranslated){
+async function googleCollectionPreview(sources,locale,signal,verify,onTranslated,onRepair){
     const tag=String(locale||'en').toLowerCase().replaceAll('_','-');
     const lang=tag.startsWith('zh')?(/-(tw|hk|hant)/.test(tag)?'zh-TW':'zh-CN'):tag.split('-')[0];
     const result=Array(sources.length).fill(null),jobs=[];
@@ -1979,7 +1979,7 @@ async function googleCollectionPreview(sources,locale,signal,verify,onTranslated
             const response=await fetch('/api/translate/google',{method:'POST',headers:getRequestHeaders(),
                 body:JSON.stringify({text,lang}),signal:timeout.signal});
             if(!response.ok){
-                if([401,403,404,429].includes(response.status))blocked=true;
+                if(response.status>=400&&response.status<500&&![408,413].includes(response.status))blocked=true;
                 return '';
             }
             let value=await response.text();
@@ -1991,10 +1991,10 @@ async function googleCollectionPreview(sources,locale,signal,verify,onTranslated
         }catch{check();return '';}
         finally{clearTimeout(timer);controller.signal.removeEventListener('abort',stop);}
     }
-    async function single(text){
+    async function single(text,repair=false){
         const values=[];
         while(text.length){
-            if(blocked)return '';
+            if(blocked||(repair&&!reserve()))return '';
             let at=text.length;
             if(at>1800){
                 at=Math.max(text.lastIndexOf('\n',1799),text.lastIndexOf(' ',1799))+1;
@@ -2012,20 +2012,52 @@ async function googleCollectionPreview(sources,locale,signal,verify,onTranslated
         result[i]=value;
         onTranslated([sources[i]],[value]);
     }
+    // Keep indices stable, including empty fields. A damaged delimiter makes
+    // the mapping ambiguous, so never guess which source a field belongs to.
+    const retry=[];
+    let remaining=12;
+    function reserve(){
+        if(blocked||!remaining)return false;
+        remaining--;
+        return true;
+    }
+    async function batch(ids){
+        const text=ids.map((i,n)=>(n?separator.replace('72391',String(72390+n)):'')+sources[i]).join('');
+        const reply=await send(text);
+        check();
+        let boundary=0,invalid=false;
+        const fields=reply.replace(/\s*\|\s*\|\s*\|\s*(7239[1-3])\s*\|\s*\|\s*\|\s*/g,(_,number)=>{
+            if(Number(number)!==72390+(++boundary))invalid=true;
+            return '\u0000';
+        }).split('\u0000').map(v=>v.trim());
+        if(invalid||boundary!==ids.length-1||fields.length!==ids.length||fields.some(value=>/7239[1-3]/.test(value)))return;
+        const keys=[],values=[];
+        ids.forEach((i,n)=>{
+            if(!fields[n]||result[i])return;
+            result[i]=fields[n];
+            keys.push(sources[i]);values.push(fields[n]);
+        });
+        if(keys.length)onTranslated(keys,values);
+    }
     async function worker(){
         while(jobs.length&&!blocked){
             const ids=jobs.shift();
-            if(ids.length>1&&!ids.some(i=>sources[i].includes('72391'))){
-                const reply=await send(ids.map(i=>sources[i]).join(separator));
-                check();
-                if(!reply)continue;
-                const fields=reply.split(/\s*\|\s*\|\s*\|\s*72391\s*\|\s*\|\s*\|\s*/).map(v=>v.trim());
-                if(fields.length===ids.length&&fields.every(v=>v&&!v.includes('72391'))){
-                    ids.forEach((i,n)=>accept(i,fields[n]));
-                    continue;
+            if(ids.length>1&&!ids.some(i=>/7239[1-3]/.test(sources[i])))await batch(ids);
+            else for(const i of ids)accept(i,await single(sources[i]));
+            const missing=ids.filter(i=>!result[i]);
+            if(missing.length)retry.push(missing);
+        }
+    }
+    async function recover(){
+        while(retry.length&&!blocked&&remaining>0){
+            const ids=retry.shift();
+            if(ids.length>1&&!ids.some(i=>/7239[1-3]/.test(sources[i]))){
+                for(let n=0;n<ids.length;n+=2){
+                    const pair=ids.slice(n,n+2);
+                    if(pair.length===2&&reserve())await batch(pair);
                 }
             }
-            for(const i of ids)accept(i,await single(sources[i]));
+            for(const i of ids)if(!result[i]&&remaining>0)accept(i,await single(sources[i],true));
         }
     }
     signal?.addEventListener('abort',abort,{once:true});
@@ -2033,6 +2065,11 @@ async function googleCollectionPreview(sources,locale,signal,verify,onTranslated
         check();
         await Promise.all([worker(),worker()]);
         check();
+        if(retry.length&&!blocked){
+            onRepair?.();
+            await Promise.all([recover(),recover()]);
+            check();
+        }
         if(!result.some(Boolean))throw Object.assign(new Error('Google preview unavailable'),{code:'STMB_GOOGLE_PREVIEW'});
         return result;
     }finally{abort();signal?.removeEventListener('abort',abort);}
@@ -2041,12 +2078,13 @@ function createCollectionTranslationProgress(root,signal,isClosed,workshopText,t
     const pending=new Set(sources);
     const total=pending.size;
     const label=workshopText('Translating','Translating…').replace(/(?:…|\.{3})\s*$/,'').trimEnd();
-    let notice,finished=false,requests=0;
+    let notice,finished=false,correcting=false,counted=google,last;
     const repair=workshopText('PreviewRepair','Correcting translation');
     function render(){
         if(finished||isClosed()||signal?.aborted)return;
-        const message=!google&&requests<2?label+'…':
-            (google?label:repair)+' ('+(total-pending.size)+'/'+total+')';
+        const message=counted?(correcting?repair:label)+' ('+(total-pending.size)+'/'+total+')':label+'…';
+        if(message===last)return;
+        last=message;
         const button=root.querySelector('[data-collection-translate-all]');
         if(button)button.textContent=message;
         if(notice)notice.find?.('.toast-message')?.text?.(message);
@@ -2055,12 +2093,16 @@ function createCollectionTranslationProgress(root,signal,isClosed,workshopText,t
     }
     render();
     return {
-        next(){if(++requests===2)render();},
+        next(correction=false){
+            counted=true;
+            correcting=correction;
+            render();
+        },
         translated(keys,values){
             onTranslated?.(keys,values);
             const before=pending.size;
-            for(const key of keys)pending.delete(key);
-            if((google||requests>1)&&before!==pending.size)render();
+            keys.forEach((key,i)=>{if(values[i]?.trim())pending.delete(key);});
+            if(counted&&before!==pending.size)render();
         },
         finish(){
             finished=true;
@@ -2178,12 +2220,25 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
         request:async(sources,requestSignal,onTranslated)=>{
             showProposalProgress?.();
             const progress=collectionReview?createCollectionTranslationProgress(collectionRoot,requestSignal,()=>closed,workshopText,toastr,sources,onTranslated,googlePreview):null;
-            if(progress)finishCollectionTranslation=progress.finish;
+            const cancelOnSwitch=()=>{
+                if(getStmbChatKey()!==key){
+                    progress.finish();
+                    session.dispose();
+                }
+            };
+            if(progress){
+                finishCollectionTranslation=progress.finish;
+                eventSource.on(event_types.CHAT_CHANGED,cancelOnSwitch);
+            }
             try{
-                if(googlePreview)return await googleCollectionPreview(sources,locale,requestSignal,verify,progress.translated);
+                if(googlePreview)return await googleCollectionPreview(sources,locale,requestSignal,verify,progress.translated,()=>progress.next(true));
                 return await translateSlothWorkshopDrafts({
-                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated:progress?.translated??onTranslated,allowPartial:true,onRequest:progress?.next});
-            }finally{progress?.finish();if(finishCollectionTranslation===progress?.finish)finishCollectionTranslation=undefined;}
+                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated:progress?.translated??onTranslated,allowPartial:true,onStage:progress?.next});
+            }finally{
+                if(progress)eventSource.removeListener(event_types.CHAT_CHANGED,cancelOnSwitch);
+                progress?.finish();
+                if(finishCollectionTranslation===progress?.finish)finishCollectionTranslation=undefined;
+            }
         },
         reverseRequest:workshop?(tasks,requestSignal)=>translateSlothWorkshopEdits({
             tasks,...translationProfile(),signal:requestSignal,verifyOrigin:verify}):undefined,

@@ -36,14 +36,17 @@ In Memory Workshop, merge/split reviews offer **Remove original entries (keep un
 ## Prompt manager / 프롬프트 관리
 
 Open **Prompt manager** from settings or the edit icon in Memory Workshop. Summary, Side, Compress, Merge and Split share one editor. Duplicate a preset to edit it. Use **⛶** for Instructions, Response format and Full prompt. Only custom Side formats are editable. Full prompt uses sample data without an AI call. Apply changes, then save in the editor. **This run** leaves defaults unchanged.
+If another editor changed or deleted the same prompt, copy your draft before reopening the manager.
 
 설정의 **프롬프트 관리**나 기억 정비소의 편집 아이콘으로 들어가면 요약·사이드·압축·병합·분할 탭이 모두 보입니다. 기본 프롬프트는 복제해서 수정하세요. **⛶**로 작성 지침·응답 형식·전체 프롬프트를 크게 볼 수 있습니다. 응답 형식은 사용자 사이드 프롬프트에서만 수정할 수 있습니다. 전체 프롬프트는 AI 호출 없이 예시 데이터로 보여줍니다. 확대 창에서 적용한 뒤 원래 편집기에서 저장하세요. **이번 작업** 선택은 기본값을 바꾸지 않습니다.
+다른 창에서 같은 프롬프트를 수정하거나 삭제했다면 초안을 복사한 뒤 관리창을 다시 여세요.
 
 ## Collection preview / 수집 결과 미리보기
 
-Under **Advanced settings → Memory**, AI is the default. The first request shows “Translating…”. Recovery shows the completed text count and retries missing fields. **Use Google Translate for previews** sends source text to Google when you translate a collection preview. Progress can advance in batches. Only originals are saved. Google translations are never shared with Lorebook Manager. If linked, it translates separately according to its settings.
+Under **Advanced settings → Memory**, AI is the default. A single AI request shows “Translating…”. Split requests count completed texts. “Correcting translation” covers only missing items. **Use Google Translate for previews** sends source text to Google when you translate a collection preview. Failed Google previews may retry in smaller batches. Untranslated items keep their original text. Only originals are saved. Google translations are never shared with Lorebook Manager. If linked, it translates separately according to its settings.
 
-**고급 설정 → 기억 관리**에서 **미리보기 Google 번역 사용**을 켜면 수집 결과에서 번역을 누를 때 원문이 Google로 전송됩니다. ‘번역 중 (n/m)’은 처리한 원문 수이며 여러 항목이 함께 완료될 수 있습니다. Google 번역은 로북매에 전달하지 않습니다. 자동 번역 연동을 켜면 저장 후 로북매가 설정에 따라 따로 번역합니다.
+**고급 설정 → 기억 관리**에서 **미리보기 Google 번역 사용**을 켜면 수집 결과에서 번역을 누를 때 원문이 Google로 전송됩니다. AI 단일 요청은 ‘번역 중…’으로 표시합니다. 분할 요청과 Google 번역은 완료한 원문 수를 표시합니다.
+‘번역 보정 중’에는 누락된 항목만 다시 시도합니다. 끝내 번역되지 않은 항목은 원문으로 남습니다. Google 번역은 로북매에 전달하지 않습니다. 자동 번역 연동을 켜면 저장 후 로북매가 설정에 따라 따로 번역합니다.
 
 기본 AI는 첫 요청에서 ‘번역 중…’을 표시합니다. 정상 번역된 항목부터 보여줍니다. 누락되거나 형식이 잘못된 항목만 교정하고, 필요한 경우 제한된 횟수로 개별 번역합니다. 끝까지 실패한 항목은 원문을 유지합니다. 보정이 필요할 때만 ‘번역 보정 중 (n/m)’이 표시됩니다. 두 방식 모두 원문을 저장합니다. 이미 수집된 중간 범위가 중복으로 미완결 판정되면 이를 제외하되, 미수집 메시지와 실제로 진행 중인 마지막 사건의 원문은 보호합니다. 저장과 숨김 범위, 미수집과 미완결 범위가 같으면 합쳐서 표시합니다.
 
