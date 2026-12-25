@@ -1,3 +1,4 @@
+import {sceneStudio} from './slothSceneStudio.js';
 import * as cleanupExtensionHost from '../../../extensions.js';
 import { DEFAULT_PROMPT_BLOCK_ORDERS, resolvePromptBlockOrder } from './promptBlockOrder.js';
 import { notifyOriginal } from './collectionCompanions.js';
@@ -12937,6 +12938,7 @@ function syncGroupSettingsControls(popupElement) {
 }
 
 function mountSlothPromptLibraries(content,settings) {
+  sceneStudio().install(content,mountSlothCollectionPrompts,settings);
   // Closed drawers do not need editors, option lists or their layout work.
   // Bind only to their own native toggle, once per freshly rendered drawer.
   for (const [name, mount] of [

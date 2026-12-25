@@ -1,3 +1,4 @@
+import {sceneStudio} from './slothSceneStudio.js';
 import {storedSceneCatalog,inspectStoredSceneSelection,stageStoredSceneEdit,listStoredWorkshopArchives,stageStoredWorkshopArchiveCleanup} from './nexusWorkshopSceneEdit.js';
 import {parseWorkshopSelection,workshopSelectionOverlaps,selectAllWorkshopRows,collectWorkshopDrafts,stageWorkshopBatch} from './slothWorkshopBatch.js';
 import { notifyCollected, createCollectionPreviewCache } from './collectionCompanions.js';
@@ -4819,6 +4820,7 @@ export async function runSlothSceneCompression({ profileIndex, stConnectionProfi
             '<label class="sloth_mb-sloth-edit">'+html(t('Details to keep (optional)','sloth_mb_SlothWorkshopCompressDetails'))+
             '<textarea id="sloth_mb-sloth-compress-details" class="text_pole" rows="2" maxlength="500"></textarea></label>'+renderWorkshopAI(profile);
         bindWorkshopLazyBodies(popup,candidates);
+        sceneStudio().picker(popup,options);
         picker=bindWorkshopBatchPicker(popup,candidates,row=>[row.uid]);
         return true;
         };
@@ -4827,7 +4829,7 @@ export async function runSlothSceneCompression({ profileIndex, stConnectionProfi
         const amount=Number(choice.dlg.querySelector('#sloth_mb-sloth-compress-length').value);
         const focus=Array.from(choice.dlg.querySelectorAll('input[name="sloth_mb-sloth-compress-focus"]:checked'),control=>control.value);
         const details=choice.dlg.querySelector('#sloth_mb-sloth-compress-details').value;
-        const results=await runWorkshopDraftBatch(picker.read(),options,(entry,onPhase)=>compressSlothScene({onPhase,entry,amount,focus,details,profile,settings,verifyOrigin,signal}));
+        const results=await runWorkshopDraftBatch(picker.read(),options,(entry,onPhase)=>compressSlothScene({writing:options.sceneWriting,onPhase,entry,amount,focus,details,profile,settings,verifyOrigin,signal}));
         const staged=await reviewWorkshopBatch({results,original,title,icon,options,
             keys:row=>[row.uid],sources:row=>[row],
             parts:draft=>[{content:draft.content}],
@@ -5139,6 +5141,7 @@ async function chooseWorkshopSearchMode({title,icon,question,profile,options,loa
             }
             return valid();
         }});
+    sceneStudio().picker(popup,options);
     const ok=popup.dlg.querySelector('.popup-button-ok'),scope=popup.dlg.querySelector('[data-workshop-auto-scope]');
     const scopeError=error=>/ordering references|duplicate Memory UID|Scene sequence/i.test(error.message)?
         workshopText('ProtectedScope','Check the Memory book for unsupported ordering settings or duplicate Scene IDs. No changes were made.'):
@@ -5609,7 +5612,7 @@ export async function runNexusSceneMerge({profileIndex, stConnectionProfileId,si
         assertSlothBookRoles(ref,names);
         phase='draft';
         const draftResults=await runWorkshopDraftBatch(selected,translationOptions,
-            (candidate,onPhase)=>composeSlothMergedScene({onPhase,candidate,direct,profile,settings,signal}));
+            (candidate,onPhase)=>composeSlothMergedScene({writing:translationOptions.sceneWriting,onPhase,candidate,direct,profile,settings,signal}));
         assertSlothBookRoles(ref,names);
         phase='review';
         const staged=await reviewWorkshopBatch({results:draftResults,original,title,icon,options:translationOptions,
@@ -5730,7 +5733,7 @@ export async function runNexusSceneSplit({profileIndex, stConnectionProfileId,si
         const plans=new Map(selected.map(row=>[row.uid,inspectStoredSceneSelection(original,[row.uid],{split:true})]));
         const verifyOrigin=options.verifyOrigin;
         const results=await runWorkshopDraftBatch(selected,options,
-            (row,onPhase)=>suggestStoredSlothSceneSplit({onPhase,plan:plans.get(row.uid),profile,settings,signal,verifyOrigin}));
+            (row,onPhase)=>suggestStoredSlothSceneSplit({writing:options.sceneWriting,onPhase,plan:plans.get(row.uid),profile,settings,signal,verifyOrigin}));
         verifyOrigin();
         const staged=await reviewWorkshopBatch({results,original,title,icon,options,
             keys:row=>[row.uid],sources:row=>plans.get(row.uid).sourceEntries,parts:drafts=>drafts,

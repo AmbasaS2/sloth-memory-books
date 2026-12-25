@@ -398,6 +398,10 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
         await destination.setEntry(current.id,book,picked);
         renderDestination();
     }));
+    if(isSummary)target.studioState={
+        busy:()=>busy,dirty,discard:()=>{drafts.delete(current.id);render();},
+        save:()=>run(()=>saveRecord(value()))
+    };
     button('save').addEventListener('click',()=>void run(async()=>{
         const draft=value();
         if(!validSideName(draft.name)){sync(true);return;}

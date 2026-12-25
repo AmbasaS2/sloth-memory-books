@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {getSlothCompressionInstructions} from './nexusSceneCompression.js';
+import {renderPromptBlocks} from './promptBlockOrder.js';
+
+const source=readFileSync(new URL('./nexusCollectionAI.js',import.meta.url),'utf8');
+function draft(name,send){
+    const begin=source.indexOf('export async function '+name+'(');
+    assert.ok(begin>=0);
+    const end=source.indexOf('\n}',begin);
+    assert.ok(end>begin);
+    return vm.runInNewContext('('+source.slice(begin+7,end+2)+')',{
+        renderPromptBlocks,workshopLanguage:()=> 'Use the configured language.',
+        requester:()=>send, validateStoredSplitDraft:(_,answer)=>answer
+    });
+}
+
+test('compression keeps structure, priorities and actual targets with custom instructions',()=>{
+    for(const amount of [35,55,75]){
+        const args=['A'.repeat(1000),amount,['relationships'],'retain promise'];
+        const original=getSlothCompressionInstructions(...args);
+        assert.deepEqual(original,getSlothCompressionInstructions(...args,''));
+        const custom=getSlothCompressionInstructions(...args,'USER {{keep_percent}} {{target_chars}}');
+        assert.equal(custom.target,original.target);
+        assert.ok(custom.instructions.includes('USER '+amount+' '+original.target));
+        assert.match(custom.instructions,/retain promise/);
+        assert.match(custom.instructions,/JSON/);
+        assert.doesNotMatch(custom.instructions,/Combine related facts/);
+    }
+});
+test('manual and causal merge preview match each request without sending preview data',async()=>{
+    const candidate={plan:{sourceEntries:[{uid:1,content:'First'},{uid:2,content:'Second'}]},evidence:['First'],reason:'One event'};
+    for(const direct of [true,false]){
+        let calls=[];
+        const merge=draft('composeSlothMergedScene',async prompt=>{calls.push(prompt);throw Error('sent');});
+        const options={candidate,direct,writing:'USER {{scene_count}}'};
+        const preview=await merge({...options,previewOnly:true});
+        assert.equal(calls.length,0);
+        assert.match(preview,/USER 2/);
+        for(const token of ['First','Second','keywords','Timeline','Result'])assert.ok(preview.includes(token));
+        if(!direct)assert.match(preview,/possible/);
+        assert.doesNotMatch(preview,/Silently pool/);
+        await assert.rejects(merge(options),/sent/);
+        assert.deepEqual(calls,[preview]);
+        assert.match(await merge({candidate,direct,previewOnly:true}),/Silently pool/);
+    }
+});
+test('split keeps evidence constraints and does not persist the one-run instruction',async()=>{
+    const calls=[];
+    const split=draft('suggestStoredSlothSceneSplit',async p=>calls.push(p));
+    const options={plan:{sourceContent:'Exact text',sourceTitle:'Past'},writing:'USER {{scene_count}}'};
+    const preview=await split({...options,previewOnly:true});
+    assert.equal(calls.length,0);
+    for(const token of ['Exact text','USER 1','evidence','parts','complete'])assert.ok(preview.includes(token));
+    await split(options);
+    assert.deepEqual(calls,[preview]);
+    assert.doesNotMatch(await split({plan:options.plan,previewOnly:true}),/USER 1/);
+});

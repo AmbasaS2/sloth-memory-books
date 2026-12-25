@@ -33,7 +33,7 @@ export function getCompressibleScene(entry) {
     return { before:parts[1], scene:parts[2].trim(), after:parts[3] };
 }
 
-export function getSlothCompressionInstructions(scene, amount, focus, details='') {
+export function getSlothCompressionInstructions(scene, amount, focus, details='', writing='') {
     if (!SLOTH_COMPRESSION_AMOUNTS.includes(amount) || focus.some(key => !Object.hasOwn(SLOTH_COMPRESSION_FOCUS, key))) {
         throw new Error('Invalid Sloth compression choices.');
     }
@@ -47,7 +47,7 @@ export function getSlothCompressionInstructions(scene, amount, focus, details=''
     const length = `Length target: ${target} characters. Your revised scene must be under ${Math.floor(target * 1.15)} characters` +
         (words >= 35 ? ` (about ${words} words for this source)` : '') + '.';
     const instructions = [
-        'Rewrite the saved Scene in its language as a shorter record of what mattered to the characters and future roleplay. Select by importance, not sentence by sentence.',
+        writing ? 'Rewrite the saved Scene in its original language.\n'+writing.replaceAll('{{keep_percent}}',String(amount)).replaceAll('{{target_chars}}',String(target)) : 'Rewrite the saved Scene in its language as a shorter record of what mattered to the characters and future roleplay. Select by importance, not sentence by sentence.',
         'Return exactly one JSON object with string field "scene" for the revised body. Do not emit headings, title, Timeline, Result or keywords.',
         'Prioritize user selections. ' + (amount === 75
             ? 'Preserve facts, agency, speakers, exact terms and knowledge boundaries.'
@@ -56,7 +56,7 @@ export function getSlothCompressionInstructions(scene, amount, focus, details=''
         ...focus.map(key => SLOTH_COMPRESSION_FOCUS[key]),
         ...(priority ? ['User-selected details to retain when present in this Scene: '+JSON.stringify(priority)] : []),
         ...(voiceCues.length ? ['Keep at least one of these short, verbatim non-final cues in the compressed Scene: '+JSON.stringify(voiceCues)] : []),
-        'Combine related facts in chronological past-tense prose. Keep meaningful paragraph breaks between distinct stages; do not force extra paragraphs.',
+        ...(writing ? [] : ['Combine related facts in chronological past-tense prose. Keep meaningful paragraph breaks between distinct stages; do not force extra paragraphs.']),
         length,
         ...COMPRESSION_PRIORITIES[amount],
     ].join('\n');
