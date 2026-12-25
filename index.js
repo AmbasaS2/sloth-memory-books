@@ -12105,8 +12105,8 @@ async function showSlothTutorial(workspace) {
             "Summary prompt"
           ],
           "body": [
-            "처음에는 기본형을 사용하세요. 감정과 대사를 더 남기려면 밀도형, 짧게 기록하려면 압축형이나 핵심형을 선택합니다.",
-            "Start with the default. Choose Dense for more detail, or Compact or Essential for a shorter record."
+            "기본형부터 시작해 보세요. 프롬프트 관리에서 요약·사이드·압축·병합·분할을 고르고 ⛶로 작성 지침, 응답 형식, 전체 프롬프트를 확인하세요.",
+            "Start with Default. In Prompt manager, choose Summary, Side, Compress, Merge or Split. Select ⛶ to inspect instructions, response format and the full prompt."
           ]
         }
       ]
@@ -12144,8 +12144,8 @@ async function showSlothTutorial(workspace) {
             "Review"
           ],
           "body": [
-            "전체 번역을 누르면 새 Scene과 Nexus 변경안을 함께 읽을 수 있어요. 원문 보기로 돌아가도 번역은 남아 있어요.",
-            "Select Translate all to preview new Scenes and Nexus changes together. View original keeps the translations available."
+            "전체 번역으로 Scene과 Nexus 변경안을 읽어 보세요. 고급 설정 → 기억 관리에서 미리보기 Google 번역 사용을 켜면 번역할 때 원문이 Google로 전송돼요. 저장은 원문으로 해요.",
+            "Translate all previews Scenes and Nexus changes. With Google previews enabled under Advanced settings → Memory, translating sends the source text to Google. Only originals are saved."
           ]
         },
         {
@@ -12166,8 +12166,8 @@ async function showSlothTutorial(workspace) {
             "Keep recent messages"
           ],
           "body": [
-            "고급 설정의 채팅 및 기억 관리에서 수집 후에도 화면에 남길 최근 메시지 수를 지정합니다.",
-            "Set how many recently collected messages stay visible under Advanced settings, Chat and memory management."
+            "고급 설정 → 기억 관리에서 수집 후에도 화면에 남길 최근 메시지 수를 지정합니다.",
+            "Set how many recently collected messages stay visible under Advanced settings → Memory."
           ]
         }
       ]
@@ -12486,8 +12486,8 @@ async function showSlothTutorial(workspace) {
             "Lorebook Manager translation"
           ],
           "body": [
-            "자동 번역 연동을 켜면 저장할 때 로북매가 미리 본 번역을 이어서 써요. 제목과 본문을 이미 번역했다면 체크한 호출 키워드만 추가로 번역해요.",
-            "When automatic translation is linked, Lorebook Manager reuses matching previews on save. If you previewed the title and body, only selected keywords still need translation."
+            "자동 번역 연동을 켜면 저장 후 로북매가 설정에 따라 번역해요. 원문과 언어가 일치하는 AI 미리보기는 재사용할 수 있어요. Google 미리보기는 전달하지 않아요.",
+            "With automatic translation on, Lorebook Manager translates selected fields after saving. It can reuse matching AI previews. Google previews are never passed on."
           ]
         },
         {

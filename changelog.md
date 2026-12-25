@@ -9,11 +9,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ## 9.5.0-ambasa.109
 
+- Inspect Instructions, Response format and Full prompt in the expanded editor. Custom Side formats can be edited. Apply changes before saving in the main editor.
+- Open Advanced settings in a separate window with AI, Memory, Display and Debug tabs.
 - Use the original compact prompt editor for summary, side prompts, compression, merging and splitting. Every tab is available from settings and the Scene workshop, even without an active character.
 - Size both dialogs to their contents. Preserve existing presets, separate workshop selections from defaults and protect unsaved edits when switching presets.
 
 ## 9.5.0-ambasa.108
 
+- Add optional Google translation for collection previews only. Save originals and keep Lorebook Manager translation independent. Show completed text counts for Google and AI recovery.
 - Repair safe JSON syntax in complete collection responses, isolate provider answer text from reasoning, and allow one format re-request per collection after a normally terminated malformed reply. Truncated replies and unverified source ranges still cannot be saved.
 - Recover complete translation preview fields from malformed or truncated responses, correct missing fields only, and use a bounded single-field fallback without changing the saved originals.
 - Exclude fully collected interior incidents from duplicate unfinished classifications while protecting genuinely unfinished boundary and uncollected evidence.

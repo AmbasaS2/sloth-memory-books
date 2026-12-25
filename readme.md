@@ -33,15 +33,25 @@ In Memory Workshop, merge/split reviews offer **Remove original entries (keep un
 
 기억 정비소의 병합·분할 검토에서 **원본 엔트리 삭제 (되돌리기 유지)**를 선택할 수 있습니다. **정비소 원본 정리**는 이미 쌓인 교체 원본을 정리하며, 직접 비활성화한 엔트리와 보호된 엔트리는 삭제하지 않습니다. 수집 범위는 별도로 보존하고 복구 기록을 저장한 경우에만 삭제합니다.
 
-In collection review, valid translations appear as each request completes. Missing or invalid fields are corrected separately, with a bounded single-field fallback; any remaining failures retain their originals. The request count updates while translating; saving always uses the original text. Fully collected interior ranges are not retained as unfinished merely because the AI also deferred them; uncovered and genuinely unfinished boundary evidence stays protected. Identical save/hide and unfinished/uncollected ranges are shown together.
+## Prompt manager / 프롬프트 관리
 
-수집 내용 확인에서 정상 번역된 항목부터 표시합니다. 누락되거나 형식이 잘못된 항목만 교정하고, 필요한 경우 제한된 횟수로 개별 번역합니다. 끝까지 실패한 항목은 원문을 유지합니다. 번역 중에는 요청 회차가 갱신되며 저장에는 원문이 사용됩니다. 이미 수집된 중간 범위가 중복으로 미완결 판정되면 이를 제외하되, 미수집 메시지와 실제로 진행 중인 마지막 사건의 원문은 보호합니다. 저장과 숨김 범위, 미수집과 미완결 범위가 같으면 합쳐서 표시합니다.
+Open **Prompt manager** from settings or the edit icon in Memory Workshop. Summary, Side, Compress, Merge and Split share one editor. Duplicate a preset to edit it. Use **⛶** for Instructions, Response format and Full prompt. Only custom Side formats are editable. Full prompt uses sample data without an AI call. Apply changes, then save in the editor. **This run** leaves defaults unchanged.
+
+설정의 **프롬프트 관리**나 기억 정비소의 편집 아이콘으로 들어가면 요약·사이드·압축·병합·분할 탭이 모두 보입니다. 기본 프롬프트는 복제해서 수정하세요. **⛶**로 작성 지침·응답 형식·전체 프롬프트를 크게 볼 수 있습니다. 응답 형식은 사용자 사이드 프롬프트에서만 수정할 수 있습니다. 전체 프롬프트는 AI 호출 없이 예시 데이터로 보여줍니다. 확대 창에서 적용한 뒤 원래 편집기에서 저장하세요. **이번 작업** 선택은 기본값을 바꾸지 않습니다.
+
+## Collection preview / 수집 결과 미리보기
+
+Under **Advanced settings → Memory**, AI is the default. The first request shows “Translating…”. Recovery shows the completed text count and retries missing fields. **Use Google Translate for previews** sends source text to Google when you translate a collection preview. Progress can advance in batches. Only originals are saved. Google translations are never shared with Lorebook Manager. If linked, it translates separately according to its settings.
+
+**고급 설정 → 기억 관리**에서 **미리보기 Google 번역 사용**을 켜면 수집 결과에서 번역을 누를 때 원문이 Google로 전송됩니다. ‘번역 중 (n/m)’은 처리한 원문 수이며 여러 항목이 함께 완료될 수 있습니다. Google 번역은 로북매에 전달하지 않습니다. 자동 번역 연동을 켜면 저장 후 로북매가 설정에 따라 따로 번역합니다.
+
+기본 AI는 첫 요청에서 ‘번역 중…’을 표시합니다. 정상 번역된 항목부터 보여줍니다. 누락되거나 형식이 잘못된 항목만 교정하고, 필요한 경우 제한된 횟수로 개별 번역합니다. 끝까지 실패한 항목은 원문을 유지합니다. 보정이 필요할 때만 ‘번역 보정 중 (n/m)’이 표시됩니다. 두 방식 모두 원문을 저장합니다. 이미 수집된 중간 범위가 중복으로 미완결 판정되면 이를 제외하되, 미수집 메시지와 실제로 진행 중인 마지막 사건의 원문은 보호합니다. 저장과 숨김 범위, 미수집과 미완결 범위가 같으면 합쳐서 표시합니다.
 
 Collection responses with locally repairable JSON syntax are read without another AI request. A normally terminated malformed collection response can trigger one format re-request per collection; interrupted responses and invalid source ranges remain protected.
 
 수집 응답의 복구 가능한 JSON 문법 오류는 추가 AI 호출 없이 교정합니다. 정상 종료된 응답의 형식 오류가 자동 교정되지 않으면 수집당 한 번만 형식 재요청하며, 잘린 응답이나 잘못된 원문 범위는 저장하지 않습니다.
 
-Report bugs with the Debug logs button in advanced settings. 오류 제보 시 고급 설정의 디버그 로그를 복사해 주세요.
+For bug reports, copy logs from Advanced settings → Debug. 오류 제보 시 고급 설정 → 디버그에서 로그를 복사해 주세요.
 
 ## Original documentation / 원본 기능 안내
 
