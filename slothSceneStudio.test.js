@@ -59,3 +59,36 @@ test('split keeps evidence constraints and does not persist the one-run instruct
     assert.deepEqual(calls,[preview]);
     assert.doesNotMatch(await split({plan:options.plan,previewOnly:true}),/USER 1/);
 });
+
+test('studio side library reads saved and shared templates without a current chat or slot bindings',()=>{
+    const code=readFileSync(new URL('./slothSettingsDialogs.js',import.meta.url),'utf8');
+    const begin=code.indexOf('function mountSlothSidePromptSettings(');
+    assert.ok(begin>=0);
+    const mount=vm.runInNewContext('('+code.slice(begin,code.indexOf('\n}',begin)+2)+')',{
+        mountPromptLibrary:options=>options,
+        getSlothSidePresets:()=>['diary','quotes','saved','shared','npc-placeholder'].map(id=>({id,name:id,text:id})),
+        SLOTH_NPC_RECORDS_ID:'npc-placeholder',SLOTH_NPC_DIRECTORY_ID:'directory',
+        SLOTH_DIARY_ID:'diary',SLOTH_QUOTES_ID:'quotes',t:value=>value,
+    });
+    const settings={moduleSettings:{slothSideSlots:{character:['saved']}}};
+    const options=mount({studioConfig:{side:true}},settings);
+    assert.deepEqual(Array.from(options.records,item=>item.id),['diary','quotes','saved','shared']);
+    assert.equal(options.card,undefined);
+    assert.deepEqual(settings.moduleSettings.slothSideSlots.character,['saved']);
+});
+
+test('summary manager can open independently and keeps earlier instructions alongside named presets',()=>{
+    const code=readFileSync(new URL('./slothSettingsDialogs.js',import.meta.url),'utf8');
+    const begin=code.indexOf('function mountSlothCollectionPrompts(');
+    assert.ok(begin>=0);
+    let library;
+    const mount=vm.runInNewContext('('+code.slice(begin,code.indexOf('\n}',begin)+2)+')',{
+        mountPromptLibrary:options=>{library=options;},
+        getActiveSlothSummaryPreset:s=>s.moduleSettings.slothSummaryPresetId?{id:'custom'}:{id:'previous',text:'older'},
+        getSlothSummaryPresets:()=>[{id:'custom',text:'my summary'}],
+        SLOTH_BUILTIN_SUMMARY_PRESETS:[{id:'builtin',name:'Default'}],t:value=>value,
+    });
+    mount({},{moduleSettings:{slothSummaryPresetId:'custom',slothCollectionPrompt:'older'}});
+    assert.deepEqual(Array.from(library.records,item=>item.id),['builtin','custom','previous']);
+    assert.equal(library.appliedId,'custom');
+});

@@ -7,6 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.109
+
+- Use the original compact prompt editor for summary, side prompts, compression, merging and splitting. Every tab is available from settings and the Scene workshop, even without an active character.
+- Size both dialogs to their contents. Preserve existing presets, separate workshop selections from defaults and protect unsaved edits when switching presets.
+
 ## 9.5.0-ambasa.108
 
 - Repair safe JSON syntax in complete collection responses, isolate provider answer text from reasoning, and allow one format re-request per collection after a normally terminated malformed reply. Truncated replies and unverified source ranges still cannot be saved.

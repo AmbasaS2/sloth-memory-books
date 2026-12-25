@@ -1,3 +1,4 @@
+import {mountPromptLibrary,mountSlothCollectionPrompts,mountSlothSidePromptSettings} from './slothSettingsDialogs.js';
 import {extension_settings} from '../../../extensions.js';
 import {getCurrentLocale} from '../../../i18n.js';
 import {saveSettings} from '../../../../script.js';
@@ -8,7 +9,7 @@ import {composeSlothMergedScene,suggestStoredSlothSceneSplit} from './nexusColle
 export function sceneStudio(){
     const ko=/^ko/i.test(getCurrentLocale());
     const tr=(a,b)=>ko?a:b;
-    const labels={summary:tr('기억 수집','Collection'),compress:tr('압축','Compress'),merge:tr('병합','Merge'),split:tr('분할','Split')};
+    const labels={summary:tr('요약','Summary'),side:tr('사이드','Side'),compress:tr('압축','Compress'),merge:tr('병합','Merge'),split:tr('분할','Split')};
     const title=tr('프롬프트 관리','Prompt manager'),advanced=tr('고급 설정','Advanced settings');
     const el=(tag,text,cls='')=>{
         const node=document.createElement(tag);
@@ -41,19 +42,26 @@ export function sceneStudio(){
         const dlg=el('dialog',undefined,'mbs-dialog');
         dlg.setAttribute('aria-label',heading);
         const style=el('style',`
-dialog.mbs-dialog{position:fixed;inset:0;margin:auto;padding:0;width:min(94vw,720px);height:min(86dvh,760px);max-width:96vw;max-height:92dvh;background:var(--SmartThemeBlurTintColor,#252525);color:var(--SmartThemeBodyColor,inherit);border:1px solid var(--SmartThemeBorderColor,#888);border-radius:14px;box-shadow:0 12px 46px #0004;backdrop-filter:blur(24px);text-align:start;overflow:hidden}
+dialog.mbs-dialog{position:fixed;inset:0;margin:auto;padding:0;width:min(94vw,500px);height:fit-content;max-width:94vw;max-height:88dvh;box-sizing:border-box;background:var(--SmartThemeBlurTintColor,#252525);color:var(--SmartThemeBodyColor,inherit);border:1px solid var(--SmartThemeBorderColor,#888);border-radius:14px;box-shadow:0 12px 46px #0004;backdrop-filter:blur(24px);text-align:start;overflow:hidden}
 dialog.mbs-dialog[open]{display:flex;flex-direction:column}
 .mbs-dialog::backdrop{background:#0005}
 .mbs-dialog .mbs-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .mbs-dialog>.mbs-line{padding:10px 14px;flex-shrink:0}
 .mbs-dialog>.mbs-line:first-of-type,.mbs-dialog>.mbs-line:last-child{justify-content:space-between}
-.mbs-dialog .mbs-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px 16px;overflow-wrap:anywhere}
+.mbs-dialog .mbs-body{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px 16px;overflow-wrap:anywhere}
 .mbs-dialog .mbs-tabs{border-bottom:1px solid var(--SmartThemeBorderColor,#8886);display:flex;padding:0 10px;gap:4px;flex-wrap:wrap}
-.mbs-dialog button.mbs-tab,.mbs-dialog button.mbs-plain{color:inherit;background:none;border:none;cursor:pointer;font:inherit;padding:8px;min-height:36px}
+.mbs-dialog button.mbs-tab,.mbs-dialog button.mbs-plain{color:inherit;background:none;border:none;cursor:pointer;font:inherit;padding:7px 4px;min-height:34px}
 .mbs-dialog button.mbs-tab{border-bottom:2px solid transparent;opacity:.72;flex:1;white-space:nowrap}
 .mbs-dialog button.mbs-tab[aria-pressed=true]{font-weight:700;border-color:currentColor;opacity:1}
 .mbs-dialog .mbs-body>.mbs-line{margin:8px 0}
-.mbs-dialog .mbs-body>textarea{width:100%;min-height:25dvh;line-height:1.45;resize:vertical}
+.mbs-dialog>.mbs-line:empty,.mbs-dialog .mbs-body>small:empty{display:none}
+.mbs-dialog .sloth_mb-prompt-library{margin-block:0;min-width:0;grid-template-columns:minmax(0,1fr)}
+.mbs-dialog .sloth_mb-prompt-library textarea.text_pole{height:auto;min-height:0;max-height:42dvh;resize:vertical}
+.mbs-dialog .sloth_mb-prompt-library .sloth_mb-prompt-icon.menu_button{display:inline-flex;flex:0 0 max(24px,1.75em);align-items:center;justify-content:center;width:max(24px,1.75em);min-width:24px;min-height:24px;height:max(24px,1.75em);padding:2px;font-size:.9em;margin:0;box-sizing:border-box;white-space:nowrap}
+.mbs-dialog .sloth_mb-prompt-library .sloth_mb-prompt-selection select{width:0;flex:1 1 0;min-width:0}
+.mbs-dialog .sloth_mb-prompt-library .sloth_mb-prompt-status:empty{display:none}
+.mbs-dialog .mbs-tabs{flex-shrink:0}
+.mbs-dialog .mbs-alert{flex-shrink:0}
 .mbs-dialog .mbs-body>details>pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .mbs-dialog .mbs-line>.menu_button{width:auto;margin:0;max-width:100%;min-height:34px}
 .mbs-dialog .mbs-line>select{flex:1;min-width:0;margin:0}
@@ -63,7 +71,7 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
 .mbs-dialog .mbs-body>#sloth_mb-sloth-advanced{margin:0;border:0;padding:0}
 .mbs-dialog #sloth_mb-sloth-advanced>summary,.mbs-dialog .sloth_mb-sloth-advanced-group>summary{display:none!important}
 .mbs-dialog .mbs-body:focus{outline:none}
-@media(max-width:480px){dialog.mbs-dialog{height:89dvh}.mbs-dialog button.mbs-tab{padding:7px 3px;font-size:.90em}.mbs-dialog .mbs-body{padding:10px}.mbs-dialog>.mbs-line{padding:8px 10px}}
+@media(max-width:480px){dialog.mbs-dialog{max-height:89dvh}.mbs-dialog button.mbs-tab{padding:7px 3px;font-size:.90em}.mbs-dialog .mbs-body{padding:10px}.mbs-dialog>.mbs-line{padding:8px 10px}}
 `);
         const top=line(),tabs=el('div',undefined,'mbs-tabs'),body=el('div',undefined,'mbs-body'),foot=line();
         const x=btn('×',()=>view.close(),'mbs-plain');
@@ -101,7 +109,7 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
         }
         v.body.append(node);
         node.style.removeProperty('display');node.open=true;
-        v.foot.append(el('small',tr('변경 즉시 저장됩니다.','Changes save immediately.')),btn(tr('닫기','Close'),v.close));
+        v.foot.remove();
         v.dlg.addEventListener('close',()=>{
             groups.forEach((g,i)=>{if(g){g.open=old[i];g.classList.remove('mbs-mask');}});
             debug?.classList.remove('mbs-mask');
@@ -113,31 +121,128 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
         const node=root.querySelector('#sloth_mb-sloth-advanced');
         if(!node||node.dataset.studioMounted)return;
         node.dataset.studioMounted='1';
+        const open=key=>editor(node.parentElement,key,root);
         const bar=line();
         bar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0';
-        const manage=btn(title,()=>{
-            const slot=root.querySelector('[data-sloth_mb-prompt-library-slot="summary"]');
-            if(slot&&!slot.firstElementChild)summaryMount(slot,settingsObject);
-            editor(node.parentElement,slot?'summary':'compress',slot);
-        });
-        bar.append(manage,btn(advanced,()=>openAdvanced(node)));
+        bar.append(btn(title,()=>open('summary')),btn(advanced,()=>openAdvanced(node)));
         for(const b of bar.children)b.style.cssText='flex:1;margin:0;width:auto;white-space:nowrap';
         const compact=el('style',`
 #sloth_mb-sloth-collection-settings [data-sloth_mb-prompt-library-slot="summary"] :is(.sloth_mb-prompt-tools,textarea,[data-prompt-action="copy"],[data-prompt-action="rename"]){display:none!important}
 #sloth_mb-sloth-collection-settings [data-sloth_mb-prompt-library-slot="summary"] .sloth_mb-prompt-selection{display:flex;align-items:center;gap:6px}
 #sloth_mb-sloth-collection-settings [data-sloth_mb-prompt-library-slot="summary"] select{flex:1;min-width:0}
+#sloth_mb-sloth-collection-settings .mbs-quick{display:inline-flex}
+.mbs-dialog .mbs-quick{display:none!important}
 `);
         node.before(compact,bar);node.style.setProperty('display','none','important');
+        for(const key of ['summary','side']){
+            const slot=root.querySelector('[data-sloth_mb-prompt-library-slot="'+key+'"]');
+            if(!slot)continue;
+            slot.studioOpen=()=>open(key);
+            if(key==='summary')slot.studioQuick=()=>quick(slot,key);
+            const controls=key==='side'?slot.parentElement.querySelector('.sloth_mb-side-controls'):slot.querySelector('.sloth_mb-prompt-selection');
+            if(controls&&!controls.querySelector('.mbs-quick'))controls.append(quick(slot,key));
+        }
     }
-    function editor(host,start,slot=null,initial,done){
+    function quick(slot,key){
+        const b=btn('',()=>slot.studioOpen?.(),'menu_button sloth_mb-prompt-icon mbs-quick');
+        b.title=labels[key]+' · '+title;b.setAttribute('aria-label',b.title);
+        const icon=el('i',undefined,'fa-solid fa-pen-to-square');icon.setAttribute('aria-hidden','true');b.append(icon);
+        return b;
+    }
+    function mountScene(target,key,initial,oneRun){
+        const {list,active}=presets(key);
+        const idOf=id=>id||'@default';
+        const records=list.map(item=>({...item,id:idOf(item.id),builtin:!item.id}));
+        const persist=async(items,id)=>{
+            const prefs=settings(),previous=prefs.sceneWriting;
+            prefs.sceneWriting={...previous,[key]:{items,active:id}};
+            try{await saveSettings();}catch(error){prefs.sceneWriting=previous;throw error;}
+        };
+        target.studioConfig={
+            suffix:'studio-'+key,scene:key,oneRun,initial:idOf(choice(key,initial).id),
+            download(record){
+                const data={format:'sloth-scene-writing-v1',kind:key,name:record.name,text:record.text};
+                const a=el('a');a.download='sloth-'+key+'.json';
+                a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+                document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+            },
+            expand(area,readonly){mountPreview(area,readonly,key);}
+        };
+        mountPromptLibrary({target,title:labels[key]+tr(' 프롬프트',' prompt'),records,
+            appliedId:idOf(active.id),format:'sloth-scene-writing-v1',
+            async save(draft,activate){
+                const id=draft.id||'user-'+crypto.getRandomValues(new Uint32Array(4)).join('-');
+                const {list,active}=presets(key);
+                const items=list.slice(1);
+                if(id!=='@default'){
+                    const next={id,name:draft.name,text:draft.text};
+                    const pos=items.findIndex(p=>p.id===id);
+                    if(pos<0)items.push(next);else items[pos]=next;
+                }
+                await persist(items,activate&&!oneRun?(id==='@default'?'':id):active.id);
+                return id;
+            },
+            async remove(id){
+                const {list,active}=presets(key);
+                await persist(list.slice(1).filter(p=>p.id!==id),active.id===id?'':active.id);
+            }
+        });
+    }
+    function mountPreview(area,readonly,key){
+            const vars=el('details'),preview=el('details'),pre=el('pre');
+            vars.append(el('summary',tr('사용 가능한 변수와 자동 입력 항목','Variables and automatic inputs')),el('small',{
+                compress:tr('Scene 본문 · 목표 분량 · 보존 요소 · 이번 작업 추가 지침','Scene body, length, priorities and one-time details'),
+                merge:tr('선택한 Scene 전체 · 제목 · 키워드 · 자동 탐색 시 판단 근거','Selected Scenes, titles, keywords and automatic discovery evidence'),
+                split:tr('선택한 Scene 제목과 본문 · 분할 근거 및 출력 규칙','Saved title and body, evidence and output rules')
+            }[key]));
+            const variables=line();
+            for(const token of (key==='compress'?['{{keep_percent}}','{{target_chars}}']:['{{scene_count}}'])){
+                const insert=btn(token,()=>{
+                    area.setRangeText(token,area.selectionStart,area.selectionEnd,'end');
+                    area.dispatchEvent(new Event('input',{bubbles:true}));area.focus();preview.open=false;
+                });
+                insert.disabled=readonly;variables.append(insert);
+            }
+            vars.append(variables,el('small',key==='compress'?tr('유지 비율(숫자) · 목표 글자 수','Percent to keep · Target characters'):tr('이번 요청에 포함된 Scene 수','Number of source Scenes')));
+            preview.append(el('summary',tr('전체 프롬프트 미리보기','Full prompt preview')),el('small',key==='compress'?tr('예시 원문 1,000자 · 55% 유지 · AI 호출 없음','Sample 1,000 characters · 55% · No AI calls'):tr('예시 원문 기준 · AI 호출 없음','Example data only · No AI calls')),pre);
+            preview.ontoggle=async()=>{
+                if(!preview.open)return;
+                const writing=readonly?'':area.value.trim();
+                const sample='{{Scene}}';
+                try{
+                    if(key==='compress'){
+                        const sampleText='{{Scene}} '.repeat(100);
+                        pre.textContent=getSlothCompressionInstructions(sampleText,55,['voice','relationships','recall'],'',writing).instructions+'\n\nSaved Scene:\n'+sample;
+                    }else if(key==='merge'){
+                        const candidate={plan:{sourceEntries:[1,2].map(uid=>({uid,comment:'{{Title '+uid+'}}',content:'{{Scene '+uid+'}}',key:[]}))},reason:'{{Reason}}',evidence:['{{Evidence}}']};
+                        const examples=await Promise.all([true,false].map(direct=>composeSlothMergedScene({candidate,direct,settings:extension_settings.sloth_mb,writing,previewOnly:true})));
+                        pre.textContent=tr('직접 선택','Manual')+'\n'+examples[0]+'\n\n'+tr('자동 탐색','Automatic')+'\n'+examples[1];
+                    }else pre.textContent=await suggestStoredSlothSceneSplit({plan:{sourceTitle:'{{Title}}',sourceContent:sample},writing,previewOnly:true});
+                }catch{pre.textContent=tr('미리보기를 만들 수 없습니다.','Preview unavailable.');}
+            };
+            pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:inherit';
+            area.after(vars,preview);
+            area.addEventListener('input',()=>{preview.open=false;});
+    }
+    function editor(host,start,root=null,initial,done){
         const v=shell(host,title),{body,foot,dlg}=v;
         const marker=document.createComment('summary');
-        let kind,record,notice,save,dirty=()=>false,busy=false,restoring=false;
+        let slot,kind,previousRows,sideOpened=false,notice,save,dirty=()=>false,busy=false,restoring=false;
         const chosen={ [start]:initial };
         function restore(){
+            if(!slot)return;
+            delete slot.studioGuard;
+            if(builtins[kind]){
+                const id=slot.studioState.selected();
+                chosen[kind]=id==='@default'?'':id;
+            }
+            const area=slot.querySelector('textarea');
+            if(area)area.rows=previousRows;
             if(marker.parentNode)marker.replaceWith(slot);
         }
-        dlg.addEventListener('close',()=>{restore();done?.(chosen[start]);});
+        dlg.addEventListener('close',()=>{restore();
+            if(sideOpened)root?.querySelector('[data-sloth_mb-prompt-library-slot="side"]')?.studioRefresh?.();
+            done?.(chosen[start]);});
         const warn=msg=>{notice.textContent=msg;notice.scrollIntoView?.({block:'nearest'});};
         function question(message,choices){
             const box=el('div',undefined,'mbs-alert');
@@ -165,128 +270,29 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
             if(!dirty())return next();
             question(tr('변경사항을 저장할까요?','Save changes?'),[
                 [closing?tr('저장 후 닫기','Save and close'):tr('저장 후 이동','Save and continue'),async()=>{if(await commit())next();}],
-                [closing?tr('저장 없이 닫기','Discard and close'):tr('저장 없이 이동','Discard changes'),()=>{if(kind==='summary')slot.studioState?.discard();next();}]
+                [closing?tr('저장 없이 닫기','Discard and close'):tr('저장 없이 이동','Discard changes'),()=>{slot.studioState?.discard();next();}]
             ]);
         }
         v.close=()=>guard(()=>dlg.close(),true);
-        const paint=tabs(v,slot?labels:Object.fromEntries(Object.entries(labels).filter(([k])=>k!=='summary')),key=>{
-            if(key!==kind)guard(()=>render(key));
-        });
-        function render(key,draft=null){
-            restore();kind=key;paint(key);body.replaceChildren();foot.replaceChildren();
-            const close=btn(tr('닫기','Close'),()=>v.close());
-            notice=el('small');notice.setAttribute('role','status');
-            if(kind==='summary'){
-                slot.before(marker);body.append(slot);foot.append(notice,close);
-                dirty=()=>slot.studioState?.dirty();
-                save=async()=>{await slot.studioState.save();return !dirty();};
-                return;
-            }
-            record=draft||choice(kind,chosen[kind]);
-            const current=record;
-            const readonly=current.id==='';
-            const pick=el('select',undefined,'text_pole');
-            pick.setAttribute('aria-label',labels[kind]);
-            fill(pick,kind,current.id);if(draft)pick.selectedIndex=-1;
-            const row=line();row.append(pick);
-            pick.onchange=()=>{const id=pick.value;pick.value=current.id??'__draft';guard(()=>{chosen[key]=id;render(key);});};
-            const name=el('input',undefined,'text_pole');
-            name.maxLength=80;name.type='text';name.placeholder=tr('프롬프트 이름','Prompt name');name.setAttribute('aria-label',name.placeholder);
-            name.value=current.name;name.hidden=readonly;
-            const area=el('textarea',undefined,'text_pole');area.rows=9;area.spellcheck=false;area.readOnly=readonly;
-            area.setAttribute('aria-label',tr('작성 지침','Writing instructions'));area.value=current.text;
-            const active=el('input');active.type='checkbox';
-            const initialActive=current.id===presets(key).active.id;
-            active.checked=initialActive;
-            const check=el('label',undefined,'checkbox_label');
-            check.append(active,document.createTextNode(tr('기본으로 사용','Use by default')));
-            dirty=()=>!!draft||name.value!==current.name||area.value!==current.text||active.checked!==initialActive;
-            const tools=line();
-            function fresh(text='',label=''){
-                render(key,{name:label,text,id:null});body.querySelector('input[type=text]').focus();
-            }
-            const file=el('input');file.type='file';file.accept='.json,application/json';file.hidden=true;
-            file.onchange=async()=>{
-                const f=file.files[0];file.value='';if(!f)return;
-                try{
-                    if(f.size>500000)throw Error();
-                    const p=JSON.parse(await f.text());
-                    if(!file.isConnected)return;
-                    if(p.format!=='sloth-scene-writing-v1'||p.kind!==key||typeof p.text!=='string'||!p.text.trim()||typeof p.name!=='string')throw Error();
-                    guard(()=>fresh(p.text,p.name.slice(0,80)));
-                }catch{warn(tr('이 작업에 맞는 프롬프트 JSON을 선택해 주세요.','Select a matching prompt JSON file.'));}
-            };
-            function download(){
-                const blob=new Blob([JSON.stringify({format:'sloth-scene-writing-v1',kind:key,name:name.value,text:area.value},null,2)],{type:'application/json'});
-                const a=el('a');a.href=URL.createObjectURL(blob);a.download='sloth-'+key+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-            }
-            tools.append(btn(tr('복사해 수정','Copy'),()=>fresh(area.value,(name.value.slice(0,70)+tr(' 복사본',' copy')))),
-                btn(tr('새로 만들기','New'),()=>guard(()=>fresh())),btn(tr('가져오기','Import'),()=>file.click()),btn(tr('내보내기','Export'),download));
-            const hint=el('small',tr('작성 지침만 변경됩니다. 원문과 응답 형식은 자동으로 붙습니다.','Edit writing instructions only. Sources and response format are added automatically.'));
-            const vars=el('details'),preview=el('details'),pre=el('pre');
-            vars.append(el('summary',tr('사용 가능한 변수와 자동 입력 항목','Variables and automatic inputs')),el('small',{
-                compress:tr('Scene 본문 · 목표 분량 · 보존 요소 · 이번 작업 추가 지침','Scene body, length, priorities and one-time details'),
-                merge:tr('선택한 Scene 전체 · 제목 · 키워드 · 자동 탐색 시 판단 근거','Selected Scenes, titles, keywords and automatic discovery evidence'),
-                split:tr('선택한 Scene 제목과 본문 · 분할 근거 및 출력 규칙','Saved title and body, evidence and output rules')
-            }[key]));
-            const variables=line();
-            for(const token of (key==='compress'?['{{keep_percent}}','{{target_chars}}']:['{{scene_count}}'])){
-                const insert=btn(token,()=>{
-                    area.setRangeText(token,area.selectionStart,area.selectionEnd,'end');
-                    area.focus();preview.open=false;
-                });
-                insert.disabled=readonly;variables.append(insert);
-            }
-            vars.append(variables,el('small',key==='compress'?tr('유지 비율(숫자) · 목표 글자 수','Percent to keep · Target characters'):tr('이번 요청에 포함된 Scene 수','Number of source Scenes')));
-            preview.append(el('summary',tr('전체 프롬프트 미리보기','Full prompt preview')),el('small',key==='compress'?tr('예시 원문 1,000자 · 55% 유지 · AI 호출 없음','Sample 1,000 characters · 55% · No AI calls'):tr('예시 원문 기준 · AI 호출 없음','Example data only · No AI calls')),pre);
-            preview.ontoggle=async()=>{
-                if(!preview.open)return;
-                const writing=readonly?'':area.value.trim();
-                const sample='{{Scene}}';
-                try{
-                    if(key==='compress'){
-                        const sampleText='{{Scene}} '.repeat(100);
-                        pre.textContent=getSlothCompressionInstructions(sampleText,55,['voice','relationships','recall'],'',writing).instructions+'\n\nSaved Scene:\n'+sample;
-                    }else if(key==='merge'){
-                        const candidate={plan:{sourceEntries:[1,2].map(uid=>({uid,comment:'{{Title '+uid+'}}',content:'{{Scene '+uid+'}}',key:[]}))},reason:'{{Reason}}',evidence:['{{Evidence}}']};
-                        const examples=await Promise.all([true,false].map(direct=>composeSlothMergedScene({candidate,direct,settings:extension_settings.sloth_mb,writing,previewOnly:true})));
-                        pre.textContent=tr('직접 선택','Manual')+'\n'+examples[0]+'\n\n'+tr('자동 탐색','Automatic')+'\n'+examples[1];
-                    }else pre.textContent=await suggestStoredSlothSceneSplit({plan:{sourceTitle:'{{Title}}',sourceContent:sample},writing,previewOnly:true});
-                }catch{pre.textContent=tr('미리보기를 만들 수 없습니다.','Preview unavailable.');}
-            };
-            area.oninput=()=>{preview.open=false;};
-            async function persist(items,id){
-                const prefs=settings(),old=prefs.sceneWriting;
-                prefs.sceneWriting={...old,[key]:{items,active:id}};
-                try{await saveSettings();}catch(e){prefs.sceneWriting=old;throw e;}
-            }
-            save=async()=>{
-                const {list,active:previous}=presets(key);
-                let items=list.slice(1);
-                const label=name.value.trim(),text=area.value.trim();
-                if(!label||!text||label.length>80||list.some(p=>p.id!==current.id&&p.name===label)){
-                    warn(tr('중복되지 않는 이름과 작성 지침을 입력해 주세요.','Enter a unique name and instructions.'));return false;
-                }
-                const id=current.id??('user-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8));
-                if(!readonly){
-                    const item={id,name:label,text};
-                    if(current.id==null)items.push(item);
-                    else items=items.map(p=>p.id===id?item:p);
-                }
-                await persist(items,active.checked?id:previous.id===id?'':previous.id);
-                chosen[key]=id;return true;
-            };
-            if(current.id)tools.append(btn(tr('삭제','Delete'),()=>question(tr('이 프롬프트를 삭제할까요?','Delete this prompt?'),[[tr('삭제','Delete'),async()=>{
-                const {list,active}=presets(key);
-                try{await persist(list.slice(1).filter(p=>p.id!==current.id),active.id===current.id?'':active.id);delete chosen[key];render(key);}
-                catch{warn(tr('삭제하지 못했습니다.','Delete failed.'));}
-            }]])));
-            if(initialActive&&readonly)active.disabled=true;
-            body.append(row,tools,file);if(!readonly)body.append(name);
-            body.append(area,check,hint,vars,preview,notice);
-            const actions=line();
-            actions.append(btn(tr('저장','Save'),async()=>{if(await commit()){render(key);notice.textContent=tr('저장했습니다.','Saved.');}}),close);
-            foot.append(btn(tr('기본값 복원','Restore default'),()=>guard(()=>{chosen[key]='';render(key);const box=body.querySelector('input[type=checkbox]');box.checked=true;notice.textContent=tr('저장하면 기본 프롬프트가 적용됩니다.','Save to apply the default prompt.');}),'mbs-plain'),actions);
+        const paint=tabs(v,labels,key=>{if(key!==kind)guard(()=>render(key));});
+        function render(key){
+            restore();kind=key;paint(key);body.replaceChildren();
+            slot=key==='summary'&&root?.querySelector('[data-sloth_mb-prompt-library-slot="summary"]')||el('div');
+            if(slot.parentNode)slot.before(marker);
+            body.append(slot);
+            if(key==='summary'){
+                if(!slot.firstElementChild)mountSlothCollectionPrompts(slot,extension_settings.sloth_mb);
+            }else if(key==='side'){
+                slot.studioConfig={side:true,suffix:'studio-side'};
+                mountSlothSidePromptSettings(slot,extension_settings.sloth_mb);
+                sideOpened=true;
+            }else mountScene(slot,key,chosen[key],!!done);
+            const area=slot.querySelector('textarea');
+            if(area){previousRows=area.rows;area.rows=7;}
+            notice=el('small');notice.setAttribute('role','status');body.append(notice);
+            slot.studioGuard=guard;
+            dirty=()=>slot.studioState.dirty();
+            save=async()=>{await slot.studioState.save();return !dirty();};
         }
         render(start);v.show();
     }
@@ -303,5 +309,5 @@ dialog.mbs-dialog[open]{display:flex;flex-direction:column}
         const edit=btn('⚙',()=>editor(host,key,null,select.value,update));edit.title=title;edit.setAttribute('aria-label',title);
         row.append(label,select,edit);anchor.before(row);
     }
-    return {install,picker};
+    return {install,picker,quick};
 }

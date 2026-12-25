@@ -45,9 +45,10 @@ function writePresetFile(record, format) {
     setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-function mountPromptLibrary({target, title, heading=title, records, appliedId, format, save, remove, recall, destination, card}) {
-    const isSummary=format==='sloth-summary-prompt';
-    const suffix=card?'side-'+card.number:'summary';
+export function mountPromptLibrary({target, title, heading=title, records, appliedId, format, save, remove, recall, destination, card}) {
+    const studio=target.studioConfig;
+    const isSummary=format==='sloth-summary-prompt'||!!studio?.scene;
+    const suffix=card?'side-'+card.number:(studio?.suffix||'summary');
     const id=field=>`sloth_mb-${suffix}-prompt-${field}`;
     const icon = (name,glyph,label) => actionButton(name,glyph,label);
     const bookLabel=t('Save to lorebook','SlothSideDestination');
@@ -125,6 +126,7 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
     const find=field=>target.querySelector('#'+id(field));
     const button=action=>target.querySelector(`[data-prompt-action="${action}"]`);
     const select=find('choice'), editor=find('text'), response=find('format'), file=find('file');
+    if(target.studioQuick)select.parentElement.append(target.studioQuick());
     const nameInput=find('name'), summary=target.querySelector('.sloth_mb-side-card-summary');
     const recallSelect=find('recall');
     const recallButtons=[...target.querySelectorAll('[data-side-recall]')];
@@ -136,7 +138,7 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
     };
     const bookSelect=find('book'), entryButton=find('entry');
     const empty={id:'',name:t('Choose a prompt','SlothSideChoosePreset'),text:'',responseFormat:''};
-    let current=records.find(record=>record.id===appliedId)||(card?empty:records[0]);
+    let current=records.find(record=>record.id===(studio?.initial??appliedId))||(card?empty:records[0]);
     let busy=false;
     let nameValid=true;
     const drafts=new Map();
@@ -170,7 +172,7 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
             bookSelect.disabled=busy||!current.id||!destination.enabled;
             entryButton.disabled=bookSelect.disabled;
         }
-        button('save').disabled=busy||!editor.value.trim()||!nameValid||!(dirty()||(isSummary&&current.id!==appliedId));
+        button('save').disabled=busy||!editor.value.trim()||!nameValid||!(dirty()||(isSummary&&!studio?.oneRun&&current.id!==appliedId));
         button('copy').disabled=busy||!editor.value.trim()||Boolean(card&&!current.id);
         if(!card)button('rename').disabled=busy||!current.id||readOnly();
         if(card)button('cancel').disabled=busy;
@@ -275,7 +277,7 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
             if(index<0) records.push(stored);
             else records[index]=stored;
         }
-        if(activate&&isSummary) appliedId=id;
+        if(activate&&isSummary&&!studio?.oneRun) appliedId=id;
         current=records.find(record=>record.id===id)||stored;
         drafts.delete(id);
         render();
@@ -346,13 +348,18 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
     };
     const saveAs=()=>namePrompt(t('Save as new prompt','SlothPromptSaveAs'),'','',async name=>{
         const draft=value();
-        await saveRecord({...draft,id:'',name,recallMode:recall?.get(draft.id),
+        await saveRecord({...draft,id:'',name,recallMode:recall?.get(draft.id)??studio?.recall?.(draft.id),
             ...(isSummary&&isR07SummaryPreset(draft)?{writingMode:'r07'}:{})});
         drafts.delete('');
     });
     if(card)select.addEventListener('focus',renderChoices);
     select.addEventListener('change',()=>{
         if(busy){select.value=current.id;return;}
+        if(dirty()&&target.studioGuard){
+            const id=select.value;select.value=current.id;
+            target.studioGuard(()=>{select.value=id;select.dispatchEvent(new Event('change'));});
+            return;
+        }
         closeName();
         const next=(card?.choices()||records).find(record=>record.id===select.value)||empty;
         void run(async()=>{
@@ -398,7 +405,8 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
         await destination.setEntry(current.id,book,picked);
         renderDestination();
     }));
-    if(isSummary)target.studioState={
+    if(!card)target.studioState={
+        selected:()=>current.id,
         busy:()=>busy,dirty,discard:()=>{drafts.delete(current.id);render();},
         save:()=>run(()=>saveRecord(value()))
     };
@@ -442,7 +450,7 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
         current=records.find(record=>record.id===appliedId)||records[0]||empty;
         render();
     }));
-    button('export').addEventListener('click',()=>writePresetFile({...current,recallMode:recall?.get(current.id)},format));
+    button('export').addEventListener('click',()=>studio?.download?studio.download(current):writePresetFile({...current,recallMode:recall?.get(current.id)??studio?.recall?.(current.id)},format));
     button('expand').addEventListener('click',()=>void run(async()=>{
         const readOnlyPrompt=readOnly();
         const overlay=markStmbPopup(new Popup(DOMPurify.sanitize(`<div class="sloth_mb-prompt-expanded">
@@ -454,6 +462,7 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
         const expanded=overlay.dlg.querySelector('.sloth_mb-prompt-expanded textarea');
         expanded.value=editor.value;
         expanded.readOnly=readOnlyPrompt;
+        studio?.expand?.(expanded,readOnlyPrompt);
         const fitEditor=()=>{
             expanded.style.height='';
             const border=expanded.offsetHeight-expanded.clientHeight;
@@ -471,7 +480,8 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
         if(!selected)return;
         let data;
         try {if(selected.size<=300000)data=JSON.parse(await selected.text());} catch { /* Show the common import error below. */ }
-        if(data?.format!==format||data.version!==1||typeof data.name!=='string'||!data.name.trim()||
+        if(studio?.scene&&data?.format===format&&data.kind===studio.scene)data.version=1;
+        if((studio?.scene&&data?.kind!==studio.scene)||data?.format!==format||data.version!==1||typeof data.name!=='string'||!data.name.trim()||
             typeof data.text!=='string'||!data.text.trim()) {
             toastr.warning(t('Choose a compatible prompt JSON file.','SlothPromptInvalidFile'),'STMemoryBooks');
             return;
@@ -486,10 +496,10 @@ function mountPromptLibrary({target, title, heading=title, records, appliedId, f
             recallMode:!isSummary?normalizeSlothSideRecall(data.recallMode):undefined});
     }));
     render();
-    return {refreshSummary,refreshDestination:()=>{if(!busy&&bookSelect&&renderedDestination!==destinationSignature())renderDestination();}, closeEditor:()=>setEditorOpen?.(false,false), refreshBuiltins:()=>{
-        if(card&&current.builtin&&!dirty()){
+    return {isDirty:()=>busy||dirty(),refreshSummary,refreshDestination:()=>{if(!busy&&bookSelect&&renderedDestination!==destinationSignature())renderDestination();}, closeEditor:()=>setEditorOpen?.(false,false), refreshBuiltins:()=>{
+        if(card&&!busy&&!dirty()){
             const latest=card.names().find(record=>record.id===current.id);
-            if(latest){current=latest;render();return;}
+            if(current.id){current=latest||empty;render();return;}
         }
         renderChoices();
     }};
@@ -502,8 +512,10 @@ export function mountSlothCollectionPrompts(target,settings) {
     const active=getActiveSlothSummaryPreset(settings);
     const records=[...SLOTH_BUILTIN_SUMMARY_PRESETS.map(record=>({...record,name:t(record.name,record.nameKey)})),
         ...getSlothSummaryPresets(settings).map(preset=>({...preset}))];
-    if(active.id==='previous'&&!records.some(preset=>preset.id===active.id)) {
-        records.push({...active,name:t('Previous instructions','SlothPromptPrevious')});
+    const legacy=active.id==='previous'?active:params.slothCollectionPrompt?
+        getActiveSlothSummaryPreset({moduleSettings:{slothCollectionPrompt:params.slothCollectionPrompt}}):null;
+    if(legacy?.id==='previous'&&!records.some(preset=>preset.id==='previous')) {
+        records.push({...legacy,name:t('Previous instructions','SlothPromptPrevious')});
     }
     const write=async(presets,selected)=>{
         params.slothSummaryPresets=presets;
@@ -526,9 +538,10 @@ export function mountSlothCollectionPrompts(target,settings) {
 }
 
 export function mountSlothSidePromptSettings(target,settings) {
+    const only=target.studioConfig?.side;
     const params=settings.moduleSettings;
-    const ref=getCurrentStmbChatRef();
-    const chatKey=getStmbChatKey(ref);
+    const ref=only?null:getCurrentStmbChatRef();
+    const chatKey=only?'':getStmbChatKey(ref);
     const enabled=ref?.type==='character'&&!!ref.fileName;
     const verifyChat=()=>{
         if(!enabled||getStmbChatKey()!==chatKey)throw new Error('The character chat changed.');
@@ -601,6 +614,12 @@ export function mountSlothSidePromptSettings(target,settings) {
         if(params.slothSideRecallModes)delete params.slothSideRecallModes[id];
         await saveSettings();
     };
+    if(only){
+        const records=getRecords();
+        target.studioConfig.recall=recall.get;
+        return mountPromptLibrary({target,title:t('Side prompts','SlothMiniSide'),records,appliedId:records[0]?.id,
+            format:'sloth-side-prompt',save,remove});
+    }
     const list=document.createElement('div');
     list.className='sloth_mb-side-cards';
     const add=document.createElement('button');
@@ -793,6 +812,7 @@ export function mountSlothSidePromptSettings(target,settings) {
         const record=rows.some(row=>row.record?.id===id)?null:available.find(item=>item.id===id);
         addCard(record||null,false);
     });
+    target.studioRefresh=()=>{const all=getRecords();for(const row of rows){if(row.library?.isDirty?.())continue;row.record=all.find(p=>p.id===row.record?.id)||null;row.library?.refreshBuiltins();}};
     target.stmbRefreshSideDestinations=()=>rows.forEach(row=>row.library?.refreshDestination());
     if(enabled&&getSlothSidePresets(settings).some(record=>destination.get(record.id).create)){
         void reconcileCreatedSlothSideBindings(ref).then(changed=>{
