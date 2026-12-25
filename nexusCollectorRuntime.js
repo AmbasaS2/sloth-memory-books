@@ -1951,20 +1951,30 @@ async function loadWorkshopStoredLookup(ref,cache,loadedBooks=[],bookNames=null)
     if(cache)workshopStoredLookups.set(cache,{scope,pending});
     return pending;
 }
-function createCollectionTranslationProgress(root,signal,isClosed,workshopText,toastr){
-    let notice,count=0;
+function createCollectionTranslationProgress(root,signal,isClosed,workshopText,toastr,sources,onTranslated){
+    const pending=new Set(sources);
+    const total=pending.size;
+    const label=workshopText('Translating','Translating…').replace(/(?:…|\.{3})\s*$/,'').trimEnd();
+    let notice,finished=false;
+    function render(){
+        if(finished||isClosed()||signal?.aborted)return;
+        const message=label+' ('+(total-pending.size)+'/'+total+')';
+        const button=root.querySelector('[data-collection-translate-all]');
+        if(button)button.textContent=message;
+        if(notice)notice.find?.('.toast-message')?.text?.(message);
+        else notice=toastr.info(message,'STMemoryBooks',
+            {timeOut:0,extendedTimeOut:0,tapToDismiss:false,hideDuration:0,closeDuration:0,preventDuplicates:false});
+    }
+    render();
     return {
-        next(){
-            if(isClosed()||signal?.aborted)return;
-            count++;
-            const message=workshopText('TranslationRequest','Translation request {{count}}…').replace('{{count}}',String(count));
-            const button=root.querySelector('[data-collection-translate-all]');
-            if(button)button.textContent=workshopText('Translating','Translating…')+' ('+count+')';
-            if(notice)notice.find?.('.toast-message')?.text?.(message);
-            else notice=toastr.info(message,'STMemoryBooks',
-                {timeOut:0,extendedTimeOut:0,tapToDismiss:false,hideDuration:0,closeDuration:0,preventDuplicates:false});
+        translated(keys,values){
+            onTranslated?.(keys,values);
+            const before=pending.size;
+            for(const key of keys)pending.delete(key);
+            if(before!==pending.size)render();
         },
         finish(){
+            finished=true;
             if(notice){notice.stop?.(true,true);toastr.clear(notice,{force:true});notice.stop?.(true,true);notice=null;}
         },
     };
@@ -2076,11 +2086,11 @@ async function showWorkshopPopup(popup,{ref=getCurrentStmbChatRef(),verifyOrigin
             discard:t('Discard translation edits','sloth_mb_Workshop_DiscardTranslationEdits')},
         request:async(sources,requestSignal,onTranslated)=>{
             showProposalProgress?.();
-            const progress=collectionReview?createCollectionTranslationProgress(collectionRoot,requestSignal,()=>closed,workshopText,toastr):null;
+            const progress=collectionReview?createCollectionTranslationProgress(collectionRoot,requestSignal,()=>closed,workshopText,toastr,sources,onTranslated):null;
             if(progress)finishCollectionTranslation=progress.finish;
             try{
                 return await translateSlothWorkshopDrafts({
-                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated,allowPartial:true,onRequest:progress?.next});
+                    sources,locale,...translationProfile(),signal:requestSignal,verifyOrigin:verify,onTranslated:progress?.translated??onTranslated,allowPartial:true});
             }finally{progress?.finish();if(finishCollectionTranslation===progress?.finish)finishCollectionTranslation=undefined;}
         },
         reverseRequest:workshop?(tasks,requestSignal)=>translateSlothWorkshopEdits({
