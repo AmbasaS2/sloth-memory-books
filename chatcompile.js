@@ -24,7 +24,7 @@ const MODULE_NAME = 'STMemoryBooks-ChatCompile';
  * @param {boolean} [options.includeHiddenMessages=false] - Include messages that are currently hidden
  * @returns {Object} Compiled scene data
  */
-export function compileScene(sceneRequest, { includeHiddenMessages = false, messageIndices = null } = {}) {
+export function compileScene(sceneRequest, { includeHiddenMessages = false, messageIndices = null, messages = chat } = {}) {
     const { sceneStart, sceneEnd, chatId, characterName } = sceneRequest;
     
     // Validate input parameters
@@ -36,8 +36,8 @@ export function compileScene(sceneRequest, { includeHiddenMessages = false, mess
         throw new Error(translate('Start message cannot be greater than end message', 'chatcompile.errors.startGreaterThanEnd'));
     }
 
-    if (sceneStart < 0 || sceneEnd >= chat.length) {
-        throw new Error(__st_t_tag`Message IDs out of bounds: ${sceneStart}-${sceneEnd} (0-${chat.length - 1})`);
+    if (sceneStart < 0 || sceneEnd >= messages.length) {
+        throw new Error(__st_t_tag`Message IDs out of bounds: ${sceneStart}-${sceneEnd} (0-${messages.length - 1})`);
     }
     
     // Extract and format messages in range
@@ -49,14 +49,14 @@ export function compileScene(sceneRequest, { includeHiddenMessages = false, mess
     let skippedMessageCount = 0;
     
     if (messageIndices !== null && (!Array.isArray(messageIndices) || messageIndices.length === 0
-        || messageIndices.some(i => !Number.isInteger(i) || i < sceneStart || i > sceneEnd || !chat[i]))) {
+        || messageIndices.some(i => !Number.isInteger(i) || i < sceneStart || i > sceneEnd || !messages[i]))) {
         throw new Error('Invalid selected message indices');
     }
     const indices = messageIndices === null ? null : [...new Set(messageIndices)].sort((a, b) => a - b);
     const requestedCount = indices ? indices.length : sceneEnd - sceneStart + 1;
     for (let offset = 0; offset < requestedCount; offset++) {
         const i = indices ? indices[offset] : sceneStart + offset;
-        const message = chat[i];
+        const message = messages[i];
         
         // Handle missing messages gracefully
         if (!message) {
@@ -115,7 +115,7 @@ export function compileScene(sceneRequest, { includeHiddenMessages = false, mess
         hiddenMessagesSkipped,
         messagesSkipped: skippedMessageCount,
         compiledAt: new Date().toISOString(),
-        totalChatLength: chat.length,
+        totalChatLength: messages.length,
         userName: name1 || translate('User', 'chatcompile.defaults.user')
     };
 

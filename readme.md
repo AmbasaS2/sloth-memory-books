@@ -15,6 +15,14 @@ Select the question mark in Memory Books to start the guide at the open settings
 
 메모리북에서 물음표를 누르면 열어 둔 설정이나 기억 정비소부터 안내합니다.
 
+## Updating to 9.5.0-ambasa.111 / 업데이트 안내
+
+Back up your SillyTavern user data before updating. Use the extension update button and reload.
+After saving new collection records, keep this version or later. If a downgrade is necessary, back up your latest data separately and restore the matching pre-update data together with the older extension.
+
+업데이트 전에 SillyTavern 사용자 데이터를 백업하고 확장 탭에서 업데이트한 뒤 새로고침하세요.
+새 수집 기록을 저장했다면 이 버전 이상을 유지하세요. 이전 버전으로 돌아가야 한다면 최신 데이터를 별도로 보관한 뒤, 이전 확장과 업데이트 전의 데이터를 함께 복원하세요.
+
 ## Installation / 설치
 
 Back up your chats, lorebooks and settings. In SillyTavern, open Install extension, paste the URL, install and reload.

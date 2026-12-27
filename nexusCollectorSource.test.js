@@ -1,3 +1,4 @@
+import {sourceView,linkSources} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -20,7 +21,7 @@ function harness() {
         slothCollection:{chatKey:'character:A.png:chat-a',books:{nexus:'N',memory:'M'},savedRanges:[[1,1]]},
     };
     const current={type:'character',avatarUrl:'A.png',fileName:'chat-a'};
-    const scope={chat,getSceneMarkers:()=>metadata,t:message=>message,fingerprintSlothReviewedRanges,isCompletedSceneEntry,readSlothBookCoverage,mergeSlothCoverageRanges,
+    const scope={chat,sourceView,getSlothSourceState:()=>({view:sourceView(chat),markers:metadata}),getSceneMarkers:()=>metadata,t:message=>message,fingerprintSlothReviewedRanges,isCompletedSceneEntry,readSlothBookCoverage,mergeSlothCoverageRanges,
         getStmbChatKey:ref=> 'character:A.png:'+(ref?.fileName||'chat-a')};
     const fn=vm.runInNewContext(body+'\nactiveSource',scope);
     return {fn,metadata,chat,current};
@@ -85,7 +86,7 @@ test('the collection receipt is tied to persisted source and is reread after met
     let metadataWrites = 0;
     const checks = {
         stringify: JSON.stringify,
-        chat:turns,sha256:value=>createHash('sha256').update(value).digest('hex'),t:s=>s,getInheritedSlothUndoOrigin,
+        chat:turns,sourceView,linkSources,getSlothSourceState:()=>({view:sourceView(turns)}),sha256:value=>createHash('sha256').update(value).digest('hex'),t:s=>s,getInheritedSlothUndoOrigin,
         fingerprintSlothChat,
         getRequestHeaders: () => ({}),
         getStmbChatKey: () => 'character:A.png:chat-a',

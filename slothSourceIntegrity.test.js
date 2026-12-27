@@ -82,11 +82,12 @@ test('proof is invalidated by changed surviving source, unknown deletion, or a s
  }
 });
 test('receipt shift keeps only intact ranges, clears the semantic source-through guard and never asserts new coverage',()=>{
- const prior={...markers,slothCollection:{...markers.slothCollection,savedRanges:[[0,2],[3,5],[7,9],[10,20]],sourceThrough:9}};
+ const prior={...markers,slothCollection:{...markers.slothCollection,savedRanges:[[0,2],[3,5],[7,9],[10,20]],sourceThrough:9,hideTail:[[4,'removed'],[7,'shifted']]}};
  const proof=makeSlothDeletionRebase(deletion,surviving,hash,'receipt',{...context,markers:prior});
  const conflict={...exactConflict,rebase:proof};prior.slothSourceConflict=conflict;
  const fixed=repairSlothSourceMarkers(prior,conflict,roles,null,proof,hash,[[6,7],[8,8]]);
  assert.deepEqual(fixed.slothCollection.savedRanges,[[0,2],[6,8]]);
+ assert.deepEqual(fixed.slothCollection.hideTail,[[6,'shifted']]);
  assert.equal(fixed.slothCollection.sourceThrough,undefined);
  assert.equal(fixed.slothAutomatic,undefined);
  assert.equal(fixed.slothSourceConflict,undefined);

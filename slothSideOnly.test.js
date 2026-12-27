@@ -1,3 +1,4 @@
+import {sourceView} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -94,7 +95,7 @@ test('standalone selection hands off only selected IDs after source verification
         getCurrentStmbChatRef:()=>ref,getMemoryBooksMode:()=> 'sloth',getStmbChatKey:()=> 'chat',
         getSlothSourceConflict:()=>false,getSceneMarkers:()=>({}),getStandaloneSlothSidePresets,pickSlothSidePresets,
         getSlothSideRunRoles:()=>({nexus:'',memory:'',standalone:true}),assertSlothSideRunRoles:()=>{},
-        assertInheritedSlothUndoClear:async()=>{},isCompletedSceneEntry:()=>false,chat,
+        assertInheritedSlothUndoClear:async()=>{},isCompletedSceneEntry:()=>false,chat,getSlothSourceState:()=>({view:sourceView(chat),markers:{}}),
         fingerprintSlothChat:()=> 'fingerprint',assertSlothSideRunSource:()=>{},readReviewedChat:async()=>{calls.push('source');},
         collectionProfile:()=>({name:'AI'}),t:s=>s,html:s=>String(s),sidePromptCheckboxes:()=> '',
         checkedSidePrompts:()=>[selected],setSidePromptConfirmationAvailable:()=>{},

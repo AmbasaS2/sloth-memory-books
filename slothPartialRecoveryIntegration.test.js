@@ -1,3 +1,4 @@
+import {sourceView,sourceState,recoverJournal,linkSources} from './slothSources.js';
 import { renderPromptBlocks } from './promptBlockOrder.js';
 import {createCollectionPreviewCache} from './collectionCompanions.js';
 // Copyright (C) 2026 AmbasaS2
@@ -120,7 +121,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
         section(runtime,'async function saveInitialNexusCollection(','export async function createSlothCompanion('),
         ...(realSide?[section(runtime,'async function prepareSlothSideDestinations(','export async function runNexusSidePromptFollowup(')]:[]),
         section(runtime,'function hasSlothKeywordlessWrites(','export async function runNexusCollector('),
-        section(runtime,'function assertOrigin(','const legacyPairKey'),
+        section(runtime,'export function getSlothSourceState(','const legacyPairKey').replaceAll('export ',''),
         section(runtime,'const legacyPairKey','function readableSegments('),
         section(runtime,'async function readStoredSlothChat(','function assertSlothBookRoles('),
         section(runtime,'function assertSlothBookRoles(','export function getSlothCollectionBoundary('),
@@ -129,6 +130,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
             section(runtime,'export async function runSlothUndoLatest(','// Use the same reviewed Side Prompt transaction').replace('export async','async')]:[]),
         '({run:runNexusCollector,undo:typeof runSlothUndoLatest==="function"?runSlothUndoLatest:null,getRecent:()=>recentSlothCollectionResult,isBusy:()=>collectorBusy})',
     ].join('\n'),{
+        sourceView,sourceState,recoverJournal,linkSources,chat_metadata:{},
         slothDebug,...recovery,createSlothRecoveryStore,selectSlothRecoveryRecord,sha256,structuredClone:clone,chat,stableHashString,stringify:JSON.stringify,collectorBusy:false,isSlothRoleSyncPending,confirmedSlothDeletions:new Set(),
         hasSlothDeletionWork:()=>Boolean(deletionCheck),
         reconcileSlothDeletionQueue:async(nativeOnly,verify)=>{verify();return deletionCheck({nativeOnly,bookReads,legacyReads,calls});},
@@ -250,6 +252,11 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
             files.set(slothRecoveryFileName('sloth-undo:'+key,sha256),JSON.stringify(envelope));
         },
         get journal(){const raw=files.get(slothRecoveryFileName('sloth-undo:'+key,sha256));const record=raw&&JSON.parse(raw).record;return record?JSON.parse(record.raw):null;},
+        startAt(start){
+            markers.slothManualBoundary={version:1,sourceVersion:2,chatKey:key,start,anchor:start,
+                fingerprint:fingerprintSlothReviewedRanges(chat,[[start,start]],true)};
+            diskMarkers=clone(markers);
+        },
         nextCollection({events,edits=[],fail=''}){response.events=events;response.edits=edits;failBook=fail;},
         appendTurns(count){for(let i=0;i<count;i++){const id=chat.length;chat.push({name:id%2?'A':'User',is_user:id%2===0,mes:'Original '+id+' — A journal entry and a reply.',is_system:false});}diskChat=clone(chat);},
         reloadSavedState(){
@@ -1386,4 +1393,54 @@ test('collected tail survives timestamp and swipe normalization on a later autom
     assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,11]]);
     assert.deepEqual(h.chat.flatMap((m,i)=>m.is_system?[]:[i]),Array.from({length:4},(_,i)=>8+i));
     h.reloadSavedState();
+});
+
+test('mixed archives collect only visible uncollected originals and undo without hiding the summary',async()=>{
+    const h=harness({undoEnabled:true,keepRecent:0});
+    h.appendTurns(6);
+    const before=clone(h.chat);
+    h.nextCollection({events:[row([0,1],'The first crossing')]});
+    assert.equal((await h.run({range:[0,1]})).saved,true);
+    const originals=clone(h.chat);
+    const wrapper={name:'Narrator',mes:'Synthetic abstract',is_system:false,
+        ILS_Data:{OriginalMessages:[{mes:'Inner abstract',extra:{ILS_Data:{OriginalMessages:originals.slice(0,4)}}},...originals.slice(4,6)]}};
+    for(const list of [h.chat,h.diskChat])list.splice(0,6,clone(wrapper));
+    h.nextCollection({events:[row([2,5],'The second crossing')]});
+    assert.equal((await h.run({range:[0,0]})).saved,true);
+    assert.equal(h.calls,2);
+    assert.doesNotMatch(h.prompts.at(-1),/Synthetic abstract|Inner abstract|Original [0167]/);
+    for(const i of [2,3,4,5])assert.ok(h.prompts.at(-1).includes('Original '+i));
+    assert.deepEqual(h.diskChat[0],wrapper);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,5]]);
+    h.reloadSavedState();
+    assert.equal((await h.run({range:[0,0]})).reason,'no-source');
+    assert.equal((await h.undo()).saved,true);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,1]]);
+    for(const list of [h.chat,h.diskChat])list.splice(0,1,...clone(originals.slice(0,6)));
+    h.nextCollection({events:[row([2,7],'The next crossing')]});
+    assert.equal((await h.runAutomatic()).saved,true);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,7]]);
+    assert.deepEqual(h.chat.map(m=>m.mes),before.map(m=>m.mes));
+    assert.equal(h.calls,3);
+});
+
+test('selecting an archive does not opt earlier or hidden source into the request or receipt',async()=>{
+    const h=harness({hideAfter:false});
+    h.appendTurns(5);
+    h.startAt(2);
+    const turns=clone(h.chat);
+    turns[3].is_system=true;
+    const hidden={mes:'Folded chapter',is_system:true,extra:{ILS_Data:{OriginalMessages:turns.slice(4,6)}}};
+    const wrapper={mes:'Archive',ILS_Data:{OriginalMessages:[...turns.slice(0,4),hidden,turns[6]]}};
+    for(const list of [h.chat,h.diskChat])list.splice(0,list.length,clone(wrapper));
+    h.nextCollection({events:[row([[2,2],[6,6]])]});
+    assert.equal((await h.run({range:[0,0]})).saved,true);
+    assert.equal(h.calls,1);
+    assert.doesNotMatch(h.prompts[0],/Original [01345]|Folded chapter/);
+    for(const i of [2,6])assert.ok(h.prompts[0].includes('Original '+i));
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[2,2],[6,6]]);
+    assert.deepEqual(h.diskChat,[wrapper]);
+    h.reloadSavedState();
+    assert.equal((await h.run({range:[0,0]})).reason,'no-source');
+    assert.equal(h.calls,1);
 });

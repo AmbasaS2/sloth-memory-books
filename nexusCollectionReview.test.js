@@ -85,7 +85,7 @@ test('Sloth collection generates once without a plan approval and validates befo
     assert.match(collection,/showProgress\('Validating','sloth_mb_SlothValidating'\)/);
     assert.match(collection,/else if \(!presentResult\) \{\s*toastr\.info\(t\([^\n]*'sloth_mb_SlothAnalyzing'/);
     assert.doesNotMatch(collection,/draftApproval|download/);
-    assert.match(collection,/getSlothHideRanges\(hideEvents,chat,approval\.keepRecent,collection\.openRanges\)[\s\S]*if \(!receiptVerified\)[\s\S]*await hideChatMessageRange/);
+    assert.match(collection,/getSlothHideRanges\(hideEvents,view\.chat,approval\.keepRecent,collection\.openRanges\)[\s\S]*if \(!receiptVerified\)[\s\S]*await hideChatMessageRange/);
     assert.match(template,/id="sloth_mb-sloth-tab" role="tab" aria-selected="true"/);
     assert.match(template,/id="sloth_mb-original-panel"[^>]*role="tabpanel"[^>]*hidden/);
     assert.match(source,/getSceneData\(\{[^}]*warnOnHiddenMessages: false/);
@@ -102,7 +102,7 @@ test('manual normal collection confirms its exact source before any generation; 
     assert.equal((collection.match(/await confirmSlothSourceRange\(/g)||[]).length,1);
     assert.ok(collection.indexOf('await confirmSlothSourceRange')<collection.indexOf('await collectWithAdaptiveSource'));
     assert.doesNotMatch(collection,/rememberPaidSlothDraft|choosePaidSlothDraft|partialReplay/);
-    assert.match(confirmation,/slothSourceRanges\(messages.map\(message => message.id\)\)/);
+    assert.match(confirmation,/slothSourceRanges\(\[\.\.\.new Set\(rows.map\(m=>sourceSlot\(m.id\)\)\)\]\)/);
     assert.match(confirmation,/number\(rows.length\)/);
     assert.match(confirmation,/ok\.toggleAttribute\('disabled', disabled\);\s*ok\.setAttribute\('aria-disabled', String\(disabled\)\);/);
     const picker=confirmation.slice(confirmation.indexOf('export async function showSlothCollectionPreflight('),confirmation.indexOf('export function openSlothCollectionProgress('));

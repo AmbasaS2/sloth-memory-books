@@ -1,3 +1,4 @@
+import {sourceView,sourceState,invalidateSourceView,linkSources} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -22,7 +23,7 @@ function fixture(){
         markers:{slothSourceConflict:{version:1,chatKey,books:roles,reason:'delete',from:0},
             slothAutomatic:{through:6},slothCollection:{chatKey,books:roles,savedRanges:[[0,6]]}}};
     const noop=()=>{},json=JSON.stringify;
-    const env={structuredClone,chat,collectorBusy:false,extension_settings:{sloth_mb:{}},
+    const env={sourceView,linkSources,getSlothSourceState:()=>({view:sourceView(chat),markers:state.markers,owner:null}),structuredClone,chat,collectorBusy:false,extension_settings:{sloth_mb:{}},
         isSlothRoleSyncPending:()=>false,getStmbChatKey:r=>r?.fileName??state.key,getSceneMarkers:()=>state.markers,
         getMemoryBooksMode:()=>'sloth',hasLocalSlothUndoPending:()=>false,waitForProgressChatSave:noop,
         readStoredSlothChat:async()=>[{chat_metadata:{sloth_mb:state.markers}}],

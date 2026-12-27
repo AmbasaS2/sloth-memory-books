@@ -87,7 +87,7 @@ export function isParentSlothSideEntry(entry,parent,roles){
     const h=entry.STMB_sidePromptHistory;
     return h?.storyKey?h.storyKey===story(parent,roles):h?.chatKey===historyKey(parent);
 }
-export function stageSlothBranchBook(book,{parent,child,parentRoles,childRoles,mappings,sourceName,kind,chatLength}){
+export function stageSlothBranchBook(book,{parent,child,parentRoles,childRoles,mappings,sourceName,kind,chatLength,sourceOwner}){
     if(!book?.entries||typeof book.entries!=='object')throw new Error('Invalid branch source book.');
     const source=structuredClone(book);
     for(const [id,entry] of Object.entries(source.entries)){
@@ -108,6 +108,7 @@ export function stageSlothBranchBook(book,{parent,child,parentRoles,childRoles,m
     }
     const copy=cloneLorebookForBranch(source,{parentChatId:parent.fileName,branchChatId:child.fileName,copyNameBySource:mappings});
     for(const entry of Object.values(copy.entries)){
+        if(sourceOwner&&entry?.STMB_sourceOwner&&entry.STMB_chatId===child.fileName)entry.STMB_sourceOwner=sourceOwner;
         if(!entry?.STMB_slothSideNote)continue;
         for(const field of ['STMB_sidePromptHistory','STMB_slothPreviousSideHistory']){
             const h=entry[field];if(!h)continue;
@@ -130,7 +131,7 @@ export function stageSlothBranchBook(book,{parent,child,parentRoles,childRoles,m
         copy.extensions.stmbSlothSideBook={version:1,avatar:child.avatarUrl,branchChat:child.fileName};
     return copy;
 }
-export function stageSlothBranchMarkers(current,parentMarkers,{parentKey,childKey,parentRoles,childRoles,chatLength,copy}){
+export function stageSlothBranchMarkers(current,parentMarkers,{parentKey,childKey,parentRoles,childRoles,chatLength,copy,owner}){
     const next={...current};
     // A fresh branch must never discard a receipt actually created by this child.
     if(current?.slothCollection?.chatKey===childKey&&current?.slothBranchSetup?.chatKey!==childKey)
@@ -151,6 +152,8 @@ export function stageSlothBranchMarkers(current,parentMarkers,{parentKey,childKe
         const legacy=parentMarkers?.slothLegacyCoverage?.[JSON.stringify([parentRoles.nexus,parentRoles.memory])];
         if(legacy?.chatKey===parentKey&&Array.isArray(legacy.ranges)&&legacy.ranges.every(r=>rangeValid(r,chatLength)))
             next.slothLegacyCoverage={[JSON.stringify([childRoles.nexus,childRoles.memory])]:{...structuredClone(legacy),chatKey:childKey}};
+        if(next.slothCollection?.links)next.slothCollection.links.owner=owner;
+        for(const record of Object.values(next.slothLegacyCoverage??{}))if(record.links)record.links.owner=owner;
         // Attempted-but-unsaved tracker state and undo handles are not portable.
     }
     next.slothBranchSetup={version:1,chatKey:childKey,books:childRoles,source:copy?'verified-tip':'empty'};

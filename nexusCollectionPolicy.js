@@ -673,7 +673,7 @@ export function slothUnnumberedSceneTitle(value) {
     return title;
 }
 
-export function stageMemoryScenes(original,scenes,createEntry,{chatId='',olderMode='vector',position=0}={}) {
+export function stageMemoryScenes(original,scenes,createEntry,{chatId='',sourceOwner='',sourceRevision=0,olderMode='vector',position=0}={}) {
     requireThat(plain(original?.entries) && Array.isArray(scenes) && scenes.length &&
         typeof createEntry==='function','Invalid Memory staging input.');
     const staged=structuredClone(original);
@@ -694,6 +694,7 @@ export function stageMemoryScenes(original,scenes,createEntry,{chatId='',olderMo
             // A paid response can be replayed after a partial commit. Reuse only
             // an exact, non-archived same-chat Scene, independent of injection.
             const existing=chatId&&Object.values(staged.entries).find(e=>e.STMB_chatId===chatId&&
+                (e.STMB_sourceOwner??'')===sourceOwner&&(e.STMB_sourceRevision??0)===sourceRevision&&
                 isSlothRecallScene(e)&&!e.STMB_slothSceneSplitFrom&&!e.STMB_slothSceneMerge&&
                 e.stmemorybooks===true&&e.content===content&&
                 slothUnnumberedSceneTitle(e.comment)===title&&
@@ -728,6 +729,8 @@ export function stageMemoryScenes(original,scenes,createEntry,{chatId='',olderMo
         entry.STMB_sourceRanges=structuredClone(item.segments);
         if(Array.isArray(item.collectedRanges)) entry.STMB_collectedRanges=structuredClone(item.collectedRanges);
         if(chatId)entry.STMB_chatId=chatId;
+        if(sourceOwner)entry.STMB_sourceOwner=sourceOwner;
+        if(sourceRevision)entry.STMB_sourceRevision=sourceRevision;
         entry.key=Array.isArray(item.keywords)?[...new Set(item.keywords.map(str).filter(Boolean))].slice(0,16):[];
         entry.disable=false;entry.position=normalizeSlothInsertionPosition(position);entry.outletName='';
         entry.constant=false;entry.vectorized=true;entry.selective=true;

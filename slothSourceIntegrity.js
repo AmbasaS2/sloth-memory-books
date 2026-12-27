@@ -220,9 +220,14 @@ export function repairSlothSourceMarkers(markers,conflict,roles,review,proof=nul
             if(open.length)next.slothCollection.openRanges=open;
             else delete next.slothCollection.openRanges;
         }
-        // A visibility receipt is proof for the same message ID only.
-        if(Array.isArray(receipt.hideTail))next.slothCollection.hideTail=receipt.hideTail.filter(pair=>
-            Array.isArray(pair)&&Number.isSafeInteger(pair[0])&&pair[0]>=0&&(edits?!edits.includes(pair[0]):pair[0]<conflict.from));
+        // A shifted visibility witness also needs verified Scene coverage.
+        // The collector rechecks its digest against the target before Hide.
+        if(Array.isArray(receipt.hideTail))next.slothCollection.hideTail=receipt.hideTail.flatMap(pair=>{
+            if(!Array.isArray(pair)||!Number.isSafeInteger(pair[0])||pair[0]<0)return [];
+            if(edits?!edits.includes(pair[0]):pair[0]<conflict.from)return [pair];
+            const moved=unchanged&&rebasePair([pair[0],pair[0]],proof);
+            return moved&&coveredBy(moved,next.slothCollection.savedRanges)?[[moved[0],pair[1]]]:[];
+        });
         if(!edits||receipt.sourceAnchor?.id!==next.slothCollection.savedRanges.at(-1)?.[1])
             delete next.slothCollection.sourceAnchor;
         delete next.slothCollection.sourceThrough;

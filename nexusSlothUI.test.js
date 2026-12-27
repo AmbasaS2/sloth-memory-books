@@ -63,7 +63,7 @@ test('Sloth exposes setup and settings without opening the original tab',()=>{
     for (const id of ['sloth_mb-sloth-auto','sloth_mb-sloth-side-prompts','sloth_mb-manage-memories','sloth_mb-sloth-advanced']) {
         assert.match(sloth,new RegExp('<details id="'+id+'" class='));
     }
-    assert.match(source,/function syncSlothHomeStatus[\s\S]+?summarizeSlothUncollectedMessages\(/);
+    assert.match(source,/function syncSlothHomeStatus[\s\S]+?summarizeSlothPending\(/);
     assert.match(source,/panel\.hidden \|\| panel\.dataset\.modeActive !== 'true'/);
     assert.doesNotMatch(source,/mountSlothCollectionFooter/);
     assert.doesNotMatch(sloth,/option value="jev"/);

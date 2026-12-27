@@ -1,3 +1,4 @@
+import {sourceView,linkSources} from './slothSources.js';
 // Copyright (C) 2026 AmbasaS2
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from 'node:test';
@@ -282,7 +283,7 @@ test('fresh setup acknowledges past deletions before a reused book name gets a n
     let saved=newMarkers;
     const run=vm.runInNewContext(src.slice(a,b)+'\nupdateCollectedLedger',{
         extension_settings:{sloth_mb:s},getStmbChatKey:()=>otherKey,assertOrigin(){},
-        chat:[],
+        chat:[],linkSources,getSlothSourceState:()=>({view:sourceView([])}),sha256:()=>{throw Error("unexpected digest");},
         readReviewedChat:async()=>saved.slothCollection,patchVerifiedSlothMetadata:async(_,patch)=>{saved=patch(saved);},
         stringify:JSON.stringify,legacyPairKey:p=>JSON.stringify([p.nexus,p.memory]),
     });

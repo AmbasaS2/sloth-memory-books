@@ -1,3 +1,4 @@
+import {sourceView,linkSources} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ test('a saved partial window leaves the unread messages due without replacing a 
     const update=vm.runInNewContext(code.slice(start,end)+'\nupdateCollectedLedger',{
         getStmbChatKey:()=> 'chat',
         assertOrigin:()=>{},
-        chat:[],
+        chat:[],linkSources,getSlothSourceState:()=>({view:sourceView([])}),sha256:()=>{throw Error("unexpected digest");},
         stringify:JSON.stringify,
         readReviewedChat:async()=>markers.slothCollection,
         patchVerifiedSlothMetadata:async (_ref,patch)=>{markers=patch(markers);},

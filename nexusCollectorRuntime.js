@@ -16,6 +16,7 @@ import { slothManagedDeletionNames,planSlothBookDeletion,planSlothChatDeletionRe
 import { rememberNexusChatWorlds,isAssignedToAnotherNexusCharacter } from './nexusWorldInfoScope.js';
 import { getMemoryBooksMode } from './memoryBooksMode.js';
 import { resolveSlothReviewProfile, resolveSlothTranslationProfile, getSlothProfileChoice, resolveSlothProfileChoice } from './slothProfileSelection.js';
+import { sourceView, sourceState, linkSources, recoverJournal, sceneSourceIds } from './slothSources.js';
 import { readSlothBookCoverage, mergeSlothCoverageRanges, slothConflictRanges, slothReceiptOpenRanges, nextSlothReceiptOpenRanges } from './slothMemoryBoundary.js';
 import { getSlothSourceConflict, sourceReferenceRanges, stageSlothSourceRepair, repairSlothSourceMarkers, verifiedSlothDeletionRebase } from './slothSourceIntegrity.js';
 import { stableHashString } from './clipReviewPolicy.js';
@@ -130,9 +131,9 @@ export function invalidateSlothAutomaticProgress() {
 
 export function getSlothAutomaticProgress(ref, books, mode) {
     const reading = automaticReading;
-    const previous = getSceneMarkers()?.slothAutomatic;
+    const previous = getSlothSourceState(true).markers?.slothAutomatic;
     const chatKey = getStmbChatKey(ref);
-    const checkpoint = previous?.chatKey === chatKey && previous?.through < chat.length ? previous : null;
+    const checkpoint = previous?.chatKey === chatKey && previous?.through < sourceView(chat).chat.length ? previous : null;
     return reading && reading.chatKey === chatKey && reading.nexus === books.nexus &&
         reading.memory === books.memory && reading.mode === mode && reading.length === chat.length &&
         reading.through === getAutomaticCheckpointThrough(checkpoint,books) ? reading : null;
@@ -318,6 +319,32 @@ export async function createSlothCompanion() {
     }
 }
 
+export function getSlothSourceState(preview=false){
+    const state=sourceState(chat,getSceneMarkers(),getStmbChatKey(),chat_metadata.integrity??null,sha256,fingerprintSlothReviewedRanges,preview);
+    const hint=preview&&state.view.legacyHint;
+    if(hint?.recovered&&hint.original===state.markers?.slothCollection&&hint.key===getStmbChatKey()&&hint.owner===state.owner)
+        return {...state,markers:{...state.markers,slothCollection:hint.recovered,slothAutomatic:null}};
+    return state;
+}
+
+// Only on explicit entry to the manager. A shortened pre-link chat can
+// otherwise disable collection before the normal journal check is reached.
+// This read-only preview never substitutes for verification at collection.
+export async function previewSlothLegacyReceipt(){
+    const receipt=getSceneMarkers()?.slothCollection;
+    if(!receipt||receipt.links||!receipt.undoTransactionId||!chat_metadata.integrity||
+        receipt.chatKey!==getStmbChatKey()||getSlothSourceConflict(getSceneMarkers(),receipt.chatKey))return;
+    const {view,owner}=getSlothSourceState(true);
+    if(view.ambiguous||view.legacyHint?.original===receipt||!slothReceiptMismatch(receipt,view.chat,null,sha256))return;
+    const hint={original:receipt,key:receipt.chatKey,owner};
+    view.legacyHint=hint;
+    try{
+        const {journal}=await readUndoHistory(getCurrentStmbChatRef());
+        if(getSceneMarkers()?.slothCollection===receipt&&sourceView(chat)===view)
+            hint.recovered=recoverJournal(view,receipt,journal,sha256,owner);
+    }catch{/* Without local proof the existing review path remains available. */}
+}
+
 function assertOrigin(ref, roles, sourceIds, sourceFingerprint, fingerprintOptions) {
     if(hasLocalSlothUndoPending(getSceneMarkers(),ref))throw new Error(t('Finish the interrupted undo in Memory Workshop first.','sloth_mb_SlothUndoPending'));
     if(getStmbChatKey()!==getStmbChatKey(ref)) {
@@ -330,7 +357,7 @@ function assertOrigin(ref, roles, sourceIds, sourceFingerprint, fingerprintOptio
             throw Object.assign(new Error(t('Character {{role}} lorebook was renamed, unlinked or changed. No save performed.','sloth_mb_Runtime_RoleBookChanged').replace('{{role}}',String(role))),{code:'STMB_SLOTH_ORIGIN_CHANGED'});
         }
     }
-    if(fingerprintSlothChat(chat,sourceIds,fingerprintOptions)!==sourceFingerprint) {
+    if(fingerprintSlothChat(sourceView(chat).chat,sourceIds,fingerprintOptions)!==sourceFingerprint) {
         throw Object.assign(new Error(t('Original chat messages changed while AI was running. No save performed.','sloth_mb_Runtime_OriginalChatMessagesChangedWhileAIWasRunningNoSavePerformed')),{code:'STMB_SLOTH_ORIGIN_CHANGED'});
     }
 }
@@ -342,7 +369,7 @@ function getSlothLegacyCoverage(markers, chatKey, roles) {
     return receipt?.chatKey === chatKey ? receipt : null;
 }
 
-function assertSlothLegacyCoverage(receipt, messages = chat) {
+function assertSlothLegacyCoverage(receipt, messages = sourceView(chat).chat) {
     if (!receipt) return;
     try {
         if (receipt.version === 1 && receipt.ranges.length &&
@@ -352,7 +379,7 @@ function assertSlothLegacyCoverage(receipt, messages = chat) {
         'sloth_mb_SlothLegacyCoverageChanged'));
 }
 
-function manualSlothBoundary(markers, ref, messages=chat) {
+function manualSlothBoundary(markers, ref, messages=sourceView(chat).chat) {
     const record=markers?.slothManualBoundary;
     if(!record||record.chatKey!==getStmbChatKey(ref))return null;
     let valid=false;
@@ -366,7 +393,9 @@ function manualSlothBoundary(markers, ref, messages=chat) {
 }
 
 function activeSource(ref, memoryBook, roleNames, afterId = -1, selectedRange = null, freshPair=false, previewOnly=false) {
-    const markers=getSceneMarkers()||{};
+    const {view,markers={},owner}=getSlothSourceState(previewOnly);
+    const chat=view.chat;
+    selectedRange=view.range(selectedRange);
     const currentKey=getStmbChatKey(ref);
     const receipt=markers.slothCollection;
     // A manual start can be previewed while review is pending. Unverified
@@ -377,14 +406,17 @@ function activeSource(ref, memoryBook, roleNames, afterId = -1, selectedRange = 
     }
     const prior=!freshPair&&receipt?.chatKey===currentKey&&receipt.books?.nexus===roleNames.nexus&&receipt.books?.memory===roleNames.memory
         ? receipt : {chatKey:currentKey,savedRanges:[]};
-    // The range picker is local only. Book-only and legacy reviewed coverage
-    // are checked authoritatively after the user confirms collection.
-    const reviewed=freshPair||previewOnly?null:getSlothLegacyCoverage(markers,currentKey,roleNames);
+    // Linked skips are available locally, even inside a folded row. Legacy
+    // coverage still goes through the authoritative check on confirmation.
+    const localReview=freshPair?null:getSlothLegacyCoverage(markers,currentKey,roleNames);
+    const reviewed=previewOnly&&selectedRange&&!localReview?.links?null:localReview;
     assertSlothLegacyCoverage(reviewed);
     const merged=mergeSlothCoverageRanges({chatLength:chat.length,chatKey:currentKey,roles:roleNames,
         receipt:prior,reviewedRanges:reviewed?.ranges||[],
-        bookRanges:memoryBook?readSlothBookCoverage(memoryBook,[ref.fileName,ref.chatId]):[]});
-    const boundary=selectedRange?null:manualSlothBoundary(markers,ref);
+        bookRanges:memoryBook&&!owner&&!prior.links?readSlothBookCoverage(memoryBook,[ref.fileName,ref.chatId]):[]});
+    // Explicit row selection can override a start on a visible turn, but
+    // selecting a summary must not implicitly opt in its earlier originals.
+    const boundary=selectedRange&&!view.slots?null:manualSlothBoundary(markers,ref);
     if(boundary&&!boundary.valid)throw new Error(t('The collection start changed. Set or clear it again.','sloth_mb_SlothMiniBoundaryStale'));
     const source=[];
     // Reconsider previously covered turns that also supported unfinished
@@ -394,6 +426,7 @@ function activeSource(ref, memoryBook, roleNames, afterId = -1, selectedRange = 
     const lower=Math.max(0,afterId+1,selectedRange?.[0]??boundary?.start??0);
     const upper=Math.min(chat.length-1,selectedRange?.[1]??chat.length-1);
     for(let id=lower;id<=upper;id++){
+        if(selectedRange&&boundary&&id<boundary.start&&!view.plain(id))continue;
         while(rangeIndex<merged.length&&merged[rangeIndex][1]<id)rangeIndex++;
         const range=merged[rangeIndex];
         while(openIndex<open.length&&open[openIndex][1]<id)openIndex++;
@@ -495,7 +528,7 @@ async function retargetActiveSlothReceipts(change, expectedChatKey='') {
     } : books;
     const replace=markers=>{
         const next={...markers};
-        for (const key of ['slothCollection','slothAutomatic','slothSourceConflict']) {
+        for (const key of ['slothCollection','slothAutomatic','slothSourceConflict','slothManualBoundary']) {
             const receipt=markers[key];
             if (receipt?.chatKey === (oldChatKey || current))
                 next[key]={...receipt,chatKey:current,books:retargetBooks(receipt.books)};
@@ -1013,7 +1046,7 @@ function assertSlothSideRunRoles(ref,roles) {
 function assertSlothSideRunSource(ref,roles,ids,fingerprint,options) {
     if(!roles.standalone)return assertOrigin(ref,roles,ids,fingerprint,options);
     assertSlothSideRunRoles(ref,roles);
-    if(fingerprintSlothChat(chat,ids,options)!==fingerprint)
+    if(fingerprintSlothChat(sourceView(chat).chat,ids,options)!==fingerprint)
         throw new Error(t('Original chat messages changed while AI was running. No save performed.','sloth_mb_Runtime_OriginalChatMessagesChangedWhileAIWasRunningNoSavePerformed'));
 }
 
@@ -1606,8 +1639,9 @@ async function runReviewedSlothSidePrompts({ ref, roles, presets, source, profil
     const destinations=preparedDestinations??await prepareSlothSideDestinations(ref,presets,signal,verifyDestinations);
     const {storyKey,allowLegacyInheritance}=prepareSlothSideTargets(ref,roles,presets,destinations,source,verifyDestinations);
     const targets = new Set();
+    const messages=source.ids?sourceView(chat).chat:null;
     const compiled = source.ids ? compileScene(createSceneRequest(source.ids[0], source.ids.at(-1)),
-        { messageIndices: source.ids, includeHiddenMessages: true }) : null;
+        { messageIndices: source.ids, includeHiddenMessages: true, messages }) : null;
     const drafts = [];
     for (const [index,preset] of presets.entries()) {
         verifyDestinations();
@@ -1621,7 +1655,7 @@ async function runReviewedSlothSidePrompts({ ref, roles, presets, source, profil
                 const configuredRecall=destination.original.extensions?.stmbSlothNpcBook?.recall;
                 if(['vector','keyword','constant','disabled'].includes(configuredRecall))effectivePreset={...preset,recall:configuredRecall};
                 if(!source.ids?.length)throw new Error(t('NPC records require the original chat messages.','sloth_mb_SlothNpcSourceRequired'));
-                const original=source.ids.map(id=>({id,name:chat[id].name,mes:chat[id].mes}));
+                const original=source.ids.map(id=>({id,name:messages[id].name,mes:messages[id].mes}));
                 proposed=await proposeReviewedNpcRecords(effectivePreset,destination,original,profile,{ref,storyKey,signal,onRequestMetric});
             }else{
                 if(destination.original.extensions?.stmbSlothNpcBook)throw new Error(t('Choose a different lorebook for this Side Prompt. The NPC lorebook is reserved for individual NPC records.','sloth_mb_SlothNpcDedicatedOnly'));
@@ -1711,6 +1745,9 @@ export async function runNexusSidePromptFollowup({ profileIndex, stConnectionPro
         const roles = getSlothSideRunRoles(ref,settings);
         assertSlothSideRunRoles(ref, roles);
         const chatIds = new Set([ref.fileName, ref.chatId].filter(Boolean).map(value => String(value).replace(/\.jsonl$/i, '')));
+        const {view,markers,owner}=getSlothSourceState();
+        const linked=markers?.slothCollection;
+        const receipt=linked?.chatKey===getStmbChatKey(ref)&&linked.books?.memory===roles.memory?linked:null;
         const fingerprintOptions = { allowHidden: true };
         let scenes=[],sceneLoading=null,sceneReady=false;
         const sceneController=roles.memory?new AbortController():null;
@@ -1720,12 +1757,14 @@ export async function runNexusSidePromptFollowup({ profileIndex, stConnectionPro
             assertSlothSideRunRoles(ref,roles);
             return Object.values(memory?.entries || {}).flatMap(entry => {
             if (entry.disable || !isCompletedSceneEntry(entry) ||
-                !chatIds.has(String(entry.STMB_chatId || '').replace(/\.jsonl$/i, ''))) return [];
+                (entry.STMB_sourceOwner?(!owner||entry.STMB_sourceOwner!==sha256(owner)):
+                    !chatIds.has(String(entry.STMB_chatId || '').replace(/\.jsonl$/i, '')))) return [];
             try {
                 const ranges = sourceRangesForSplit(entry);
-                const ids = expandSplitRanges(ranges);
-                if (ids.some(id => !chat[id]?.mes?.trim())) return [{ entry }];
-                return [{ entry, ranges, ids }];
+                const ids=sceneSourceIds(entry,expandSplitRanges(ranges),receipt);
+                if(!receipt||!ids?.length||ids.some(id=>!view.chat[id]?.mes?.trim()||
+                    !receipt.savedRanges.some(([a,b])=>id>=a&&id<=b)))return [{entry}];
+                return [{entry,ranges:slothSourceRanges(ids),ids}];
             } catch {
                 return [{ entry }];
             }
@@ -1787,7 +1826,7 @@ export async function runNexusSidePromptFollowup({ profileIndex, stConnectionPro
                 if(saved&&sceneReady&&sceneInput.value!==pickedIndex){
                     pickedIndex=sceneInput.value;
                     const row=sceneInput.value!==''?scenes[Number(sceneInput.value)]:null;
-                    pickedScene=row?{...row,...(row.ids?{fingerprint:fingerprintSlothChat(chat,row.ids,fingerprintOptions)}:{})}:null;
+                    pickedScene=row?{...row,...(row.ids?{fingerprint:fingerprintSlothChat(view.chat,row.ids,fingerprintOptions)}:{})}:null;
                 }
                 setSidePromptConfirmationAvailable(button,valid());
                 if(saved&&sceneController&&!sceneReady&&!sceneLoading){
@@ -1820,8 +1859,9 @@ export async function runNexusSidePromptFollowup({ profileIndex, stConnectionPro
         signal?.throwIfAborted();
         assertSlothSideRunRoles(ref,roles);
         const {raw,range,scene:picked,presetIds}=selection();
-        const ids=range?Array.from({length:range[1]-range[0]+1},(_,i)=>range[0]+i).filter(id=>typeof chat[id]?.mes==='string'&&chat[id].mes.trim()):null;
-        const scene=raw?(ids?.length?{entry:{content:''},ids,fingerprint:fingerprintSlothChat(chat,ids,fingerprintOptions)}:null):picked;
+        const span=view.range(range);
+        const ids=span?Array.from({length:span[1]-span[0]+1},(_,i)=>span[0]+i).filter(id=>typeof view.chat[id]?.mes==='string'&&view.chat[id].mes.trim()):null;
+        const scene=raw?(ids?.length?{entry:{content:''},ids,fingerprint:fingerprintSlothChat(view.chat,ids,fingerprintOptions)}:null):picked;
         if (!scene) throw new Error(t('The reviewed selection changed.','sloth_mb_Runtime_TheReviewedSelectionChanged'));
         const verifyOrigin = () => {
             signal?.throwIfAborted();
@@ -2433,6 +2473,18 @@ async function readStoredSlothChat(ref,{allowMissing=false}={}) {
                 message.swipe_info=message.swipes.map(()=>({send_date:message.send_date,
                     gen_started:message.gen_started,gen_finished:message.gen_finished,extra:{}}));
             }
+            // The host can mirror a new summary's metadata into its single
+            // swipe on first display. Fill only missing, identical derived fields
+            // on this comparison copy. Never normalize a different saved swipe.
+            if((message.ILS_Data?.OriginalMessages||message.extra?.ILS_Data?.OriginalMessages)&&
+                message.swipes?.length===1&&message.swipe_id===0&&message.swipes[0]===message.mes){
+                const storedExtra=message.swipe_info?.[0]?.extra,shown=live.swipe_info?.[0]?.extra;
+                for(const field of ['api','model','token_count','ILS_Data']){
+                    if(storedExtra&&!Object.hasOwn(storedExtra,field)&&shown?.[field]!=null&&
+                        canonicalSlothWriteSnapshot(shown[field])===canonicalSlothWriteSnapshot(message.extra?.[field]))
+                        storedExtra[field]=message.extra[field];
+                }
+            }
         }
     }
     return stored;
@@ -2501,11 +2553,12 @@ async function patchVerifiedSlothMetadata(ref,patcher,options) {
 async function readReviewedChat(ref, sourceIds, fingerprint, fingerprintOptions, hiddenRanges=[]) {
     const stored = fingerprintOptions?.requireCurrentChat
         ?await readCurrentSlothChatForWrite(ref):await readStoredSlothChat(ref);
-    if (fingerprintSlothChat(stored.slice(1), sourceIds, fingerprintOptions) !== fingerprint) {
+    const originals=sourceView(stored.slice(1)).chat;
+    if (fingerprintSlothChat(originals, sourceIds, fingerprintOptions) !== fingerprint) {
         throw new Error(t('The saved chat differs from the reviewed messages. Reload it before collecting again.','sloth_mb_Runtime_TheSavedChatDiffersFromTheReviewedMessagesReloadItBeforeCollectingAgain'));
     }
     for (const [start,end] of hiddenRanges) for (let id=start;id<=end;id++) {
-        if (stored[id+1]?.is_system !== true) throw new Error(t('The approved Hide range did not persist.','sloth_mb_Runtime_TheApprovedHideRangeDidNotPersist'));
+        if (originals[id]?.is_system !== true) throw new Error(t('The approved Hide range did not persist.','sloth_mb_Runtime_TheApprovedHideRangeDidNotPersist'));
     }
     fingerprintOptions?.verifyStored?.(stored);
     return stored[0].chat_metadata.sloth_mb?.slothCollection;
@@ -2572,16 +2625,39 @@ function slothReceiptMismatch(receipt,messages,journal,hash) {
         !matchesSlothReceipt(messages,item[0],item[1],hash));
 }
 
-async function checkSlothReceiptSource(ref) {
-    const key=getStmbChatKey(ref),markers=getSceneMarkers(),receipt=markers?.slothCollection;
+async function checkSlothReceiptSource(ref,countOnly=false) {
+    const {view,markers,owner}=getSlothSourceState(countOnly);
+    const chat=view.chat;
+    const key=getStmbChatKey(ref),receipt=markers?.slothCollection;
     const existing=getSlothSourceConflict(markers,key);
-    if(existing||!receipt||receipt.chatKey!==key||!receipt.books?.memory||!receipt.books?.nexus)return existing;
+    if(!receipt||receipt.chatKey!==key||!receipt.books?.memory||!receipt.books?.nexus)return existing;
+    if(existing&&(existing.reason==='edit'||existing.rebase||!owner))return existing;
     let history;
-    if(!receipt.sourceAnchor&&receipt.undoTransactionId){
+    if(!receipt.links&&!receipt.sourceAnchor&&receipt.undoTransactionId){
         try{history=(await readUndoHistory(ref)).journal;}catch{/* Local history may be unavailable on another device. */}
     }
+    if(receipt.links&&!view.ambiguous)return existing;
     if(getStmbChatKey()!==key||getSceneMarkers()?.slothCollection!==receipt)throw slothWriteConflict();
-    if(!slothReceiptMismatch(receipt,chat,history,sha256))return getSlothSourceConflict(getSceneMarkers(),key);
+    const mismatch=slothReceiptMismatch(receipt,chat,history,sha256);
+    if(!mismatch&&!existing)return null;
+    if(owner&&receipt.undoTransactionId&&(!existing||existing.reason==='verify'||existing.reason==='delete')){
+        if(!history)try{history=(await readUndoHistory(ref)).journal;}catch{/* No history on this device. */}
+        if(getStmbChatKey()!==key||getSceneMarkers()?.slothCollection!==receipt)throw slothWriteConflict();
+        const recovered=recoverJournal(view,receipt,history,sha256,owner);
+        if(recovered){
+            await patchVerifiedSlothMetadata(ref,live=>{
+                if(stringify(live.slothCollection)!==stringify(receipt)||
+                    stringify(getSlothSourceConflict(live,key))!==stringify(existing)||getSlothSourceState().view!==view)throw slothWriteConflict();
+                const next={...live,slothCollection:recovered};
+                delete next.slothSourceConflict;
+                delete next.slothAutomatic;
+                return next;
+            });
+            invalidateSlothAutomaticProgress();
+            return null;
+        }
+    }
+    if(existing)return existing;
     // A failed witness cannot establish that a deletion occurred or where.
     const conflict={version:1,chatKey:key,books:{...receipt.books},from:0,reason:'verify'};
     if(typeof slothDebug!=='undefined')slothDebug.record('receipt.mismatch',{
@@ -2623,6 +2699,7 @@ function retainedSlothHideTail(prior, messages, journal, hash) {
 }
 
 async function updateCollectedLedger(prior, events, ref, roleNames, sourceIds, fingerprint, autoWindow, fingerprintOptions, sourceThrough, undoId='', freshPair=false, held=[], openRanges=[], hideTail=undefined) {
+    const {view,owner}=getSlothSourceState(), chat=view.chat;
     const allRanges=[...(prior.savedRanges||[])];
     for(const event of events)for(const range of event.collectedRanges??event.segments)allRanges.push([...range]);
     const savedRanges=[];
@@ -2648,6 +2725,10 @@ async function updateCollectedLedger(prior, events, ref, roleNames, sourceIds, f
         if(digest)receipt.sourceAnchor={id:anchorId,digest};
     }
     if(through>=0)receipt.sourceThrough=through;
+    if(prior.routes?.length)receipt.routes=prior.routes;
+    if(prior.reviewRanges?.length)receipt.reviewRanges=prior.reviewRanges;
+    const end=Math.max(anchorId??-1,through,receipt.openRanges?.at(-1)?.[1]??-1);
+    if(end>=0&&end<chat.length)receipt.links=linkSources(view,end,sha256,owner);
     if(undoId)receipt.undoTransactionId=undoId;
     const previous = await readReviewedChat(ref, sourceIds, fingerprint, fingerprintOptions);
     let expectedHolds;
@@ -2705,7 +2786,9 @@ function assertSlothBookRoles(ref, roles, allowUndo=false) {
 }
 
 export function getSlothCollectionBoundary(ref=getCurrentStmbChatRef()) {
-    return manualSlothBoundary(getSceneMarkers(),ref);
+    const {markers,view}=getSlothSourceState(true);
+    const boundary=manualSlothBoundary(markers,ref);
+    return boundary && {...boundary,start:view.slot(boundary.start),...(view.slots?{sourceStart:boundary.start}:{})};
 }
 
 // This is a future source filter, not a collection receipt.
@@ -2719,9 +2802,11 @@ export async function setSlothCollectionBoundary(start, expectedRef=getCurrentSt
     const current=getSceneMarkers()?.slothManualBoundary??null;
     // The original command may set the last existing message as its
     // checkpoint. Anchor the next (not yet existing) message to its predecessor.
-    const anchor=start===null?null:Math.min(start,chat.length-1);
+    const {view,owner}=getSlothSourceState();
+    if(start!==null)start=view.start(start);
+    const anchor=start===null?null:Math.min(start,view.chat.length-1);
     const next=start===null?null:{version:1,chatKey:key,start,anchor,
-        sourceVersion:2,fingerprint:fingerprintSlothReviewedRanges(chat,[[anchor,anchor]],true)};
+        sourceVersion:2,links:linkSources(view,anchor,sha256,owner),fingerprint:fingerprintSlothReviewedRanges(view.chat,[[anchor,anchor]],true)};
     collectorBusy=true;
     try {
         await waitForProgressChatSave(ref);
@@ -2735,7 +2820,7 @@ export async function setSlothCollectionBoundary(start, expectedRef=getCurrentSt
                 stringify(markers.slothManualBoundary??null)!==stringify(current))throw slothWriteConflict();
             if(needsReview&&stringify(getSlothSourceConflict(markers,key))!==stringify(conflict))throw slothWriteConflict();
             if(next&&!needsReview&&getSlothSourceConflict(markers,key))throw Object.assign(new Error(t('After deleting messages, set the collection start again. For edits, review the source ranges in Memory Workshop.','sloth_mb_SlothSourceConflict')),{code:'STMB_SLOTH_SOURCE_CONFLICT'});
-            if(next&&(start>chat.length||fingerprintSlothReviewedRanges(chat,[[anchor,anchor]],true)!==next.fingerprint))throw slothWriteConflict();
+            if(next&&(start>sourceView(chat).chat.length||fingerprintSlothReviewedRanges(sourceView(chat).chat,[[anchor,anchor]],true)!==next.fingerprint))throw slothWriteConflict();
             const updated={...markers};
             if(next)updated.slothManualBoundary=next;
             else delete updated.slothManualBoundary;
@@ -2829,8 +2914,12 @@ export async function reviewSlothLegacyCoverage() {
         const chatIds=[String(ref.fileName||''),String(ref.chatId||'')].filter(Boolean);
         // An explicit range review can retain the original receipt after a
         // swipe back. Never use text similarity or an index alone as proof.
-        const history=conflict?slothConflictRanges({markers:getSceneMarkers(),chatKey,roles,chat,
-            bookRanges:readSlothBookCoverage(memory,chatIds)}):null;
+        const state=getSlothSourceState(),localReceipt=state.markers.slothCollection;
+        const history=localReceipt?.chatKey===chatKey&&localReceipt.books?.memory===roles.memory&&
+            localReceipt.books?.nexus===roles.nexus&&localReceipt.reviewRanges?.length?
+            {confirmed:localReceipt.savedRanges,review:localReceipt.reviewRanges}:
+            conflict?slothConflictRanges({markers:getSceneMarkers(),chatKey,roles,chat:state.view.chat,
+                bookRanges:state.owner?[]:readSlothBookCoverage(memory,chatIds)}):null;
         if(conflict?.reason==='edit'&&getSceneMarkers()?.slothCollection?.undoTransactionId){
             let journal;
             try{
@@ -2871,6 +2960,8 @@ export async function reviewSlothLegacyCoverage() {
             sourceReferenceRanges(entry).some(([,end])=>end>=conflict.from)):[];
         const untracked=[...new Map([...listSlothUntrackedScenes(memory,ref,chat.length),...affected].map(entry=>[entry.uid,entry])).values()];
         const previous = getSlothLegacyCoverage(getSceneMarkers(), chatKey, roles);
+        const projected=getSlothSourceState();
+        const priorReview=getSlothLegacyCoverage(projected.markers,chatKey,roles);
         const reviewSnapshot=conflict?canonicalSlothWriteSnapshot(chat):null;
         const title = t('Register ranges to skip', 'sloth_mb_SlothLegacyCoverage');
         const instructions = t('Enter only message ranges already covered by the selected Memory book. Use chat message numbers, for example 0-18, 22-25. Leave blank to clear these ranges.', 'sloth_mb_SlothLegacyCoverageInstructions');
@@ -2925,18 +3016,24 @@ export async function reviewSlothLegacyCoverage() {
         if(conflict&&Array.isArray(previous?.ranges)&&previous.ranges.every(pair=>Array.isArray(pair)&&pair[1]<conflict.from)){
             try{assertSlothLegacyCoverage(previous);retainReviewed=true;}catch{/* Require a fresh review. */}
         }
-        input.value = retainReviewed&&Array.isArray(previous?.ranges)?readableSegments(previous.ranges):'';
+        const originalRanges=retainReviewed&&Array.isArray(priorReview?.ranges)?priorReview.ranges:[];
+        const visible=mergeSlothCoverageRanges({chatLength:chat.length,bookRanges:originalRanges.map(([a,b])=>
+            [projected.view.slot(a),projected.view.slot(b)])});
+        input.value=readableSegments(visible);
+        const initialInput=input.value;
         const updatePreview = () => {
             review = null;
             preview.replaceChildren();
             try {
                 const entered = input.value.trim();
-                const ranges = entered ? parseReviewedSegments(entered, Array.from(chat.keys())) : [];
-                const fingerprint = fingerprintSlothReviewedRanges(chat, ranges, true);
+                const {view,owner}=getSlothSourceState();
+                const ranges=entered===initialInput?originalRanges:
+                    entered?parseReviewedSegments(entered, Array.from(chat.keys())).map(pair=>view.range(pair)):[];
+                const fingerprint = fingerprintSlothReviewedRanges(view.chat, ranges, true);
                 for (const [start, end] of ranges) {
                     for (const id of new Set([start, end])) {
                         const line = document.createElement('div');
-                        line.textContent = '#' + id + ' · ' + chat[id].name + ' · ' + chat[id].mes.trim().slice(0, 140);
+                        line.textContent = '#' + view.slot(id) + ' · ' + view.chat[id].name + ' · ' + view.chat[id].mes.trim().slice(0, 140);
                         preview.append(line);
                     }
                 }
@@ -2948,6 +3045,7 @@ export async function reviewSlothLegacyCoverage() {
         if (await popup.show() !== POPUP_RESULT.AFFIRMATIVE || !review ||
             (conflict&&!popup.dlg.querySelector('#sloth_mb-source-repair-ack')?.checked)) return { saved:false };
         const next = review.ranges.length ? review : null;
+        if(next)next.links=linkSources(projected.view,next.ranges.at(-1)[1],sha256,projected.owner);
         const verify = () => {
             assertSlothBookRoles(ref, roles);
             assertSideRenameReady(ref);
@@ -2957,12 +3055,12 @@ export async function reviewSlothLegacyCoverage() {
         };
         const readStored = async () => {
             const stored = await readStoredSlothChat(ref);
-            assertSlothLegacyCoverage(next, stored.slice(1));
+            assertSlothLegacyCoverage(next, sourceView(stored.slice(1)).chat);
             return getSlothLegacyCoverage(stored[0].chat_metadata.sloth_mb, chatKey, roles);
         };
         verify();
         if (stringify(await readStored()) !== stringify(previous)) throw new Error(t('The saved reviewed ranges changed. Reload the chat.','sloth_mb_Runtime_TheSavedReviewedRangesChangedReloadTheChat'));
-        if (!conflict&&stringify(previous) === stringify(next)) return { saved:false };
+        if (!conflict&&!localReceipt?.reviewRanges?.length&&stringify(previous) === stringify(next)) return { saved:false };
         const latestMemory=await loadServerWorld(roles.memory);
         if(stringify(digestSlothSnapshot(latestMemory))!==stringify(memoryDigest))
             throw new Error(t('Memory changed while you were reviewing ranges. Reopen the review before saving.',
@@ -3022,7 +3120,16 @@ export async function reviewSlothLegacyCoverage() {
             const coverage = { ...markers.slothLegacyCoverage };
             if (next) coverage[pair] = next;
             else delete coverage[pair];
-            return { ...markers, slothLegacyCoverage:coverage };
+            const updated={...markers,slothLegacyCoverage:coverage};
+            if(localReceipt?.chatKey===chatKey&&localReceipt.books?.memory===roles.memory&&
+                localReceipt.books?.nexus===roles.nexus&&localReceipt.reviewRanges?.length){
+                updated.slothCollection={...localReceipt};
+                delete updated.slothCollection.reviewRanges;
+                delete updated.slothCollection.undoTransactionId;
+                updated.slothCollection.links=linkSources(projected.view,Math.max(
+                    localReceipt.savedRanges.at(-1)?.[1]??-1,localReceipt.openRanges?.at(-1)?.[1]??-1),sha256,projected.owner);
+            }
+            return updated;
         });
         if (stringify(await readStored()) !== stringify(next)) throw new Error(t('The reviewed ranges did not persist.','sloth_mb_Runtime_TheReviewedRangesDidNotPersist'));
         invalidateSlothAutomaticProgress();
@@ -4150,7 +4257,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         if(range!==null&&(!Array.isArray(range)||range.length!==2||!range.every(Number.isSafeInteger)||
             range[0]<0||range[0]>range[1]||range[1]>=chat.length||automatic))throw new Error(t('Invalid collection range.','sloth_mb_Runtime_InvalidCollectionRange'));
         const kind=automatic?'automatic':range||interactiveRange?'partial':'collect';
-        const originalBoundary=interactiveRange?null:structuredClone(getSceneMarkers()?.slothManualBoundary??null);
+        const originalBoundary=structuredClone(getSceneMarkers()?.slothManualBoundary??null);
         const reportProgress=(text,extra={})=>{
             setSlothCollectionProgress(progressChatKey,text,{kind,startedAt:collectionStartedAt,...extra});
             progressDialog?.update(extra.phase??1,text,extra.saving);
@@ -4170,7 +4277,9 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
             if(automatic)return {saved:false,reason:'undo-pending'};
             throw new Error(t('Finish the interrupted undo in Memory Workshop first.','sloth_mb_SlothUndoPending'));
         }
-        if(await checkSlothReceiptSource(ref)){
+        const {view,owner}=getSlothSourceState(!!automatic);
+        if(view.ambiguous)throw slothWriteConflict();
+        if(await checkSlothReceiptSource(ref,!!automatic&&!!getSceneMarkers()?.slothCollection?.links)){
             if(automatic)return {saved:false,reason:'source-conflict'};
             throw Object.assign(new Error(t('After deleting messages, set the collection start again. For edits, review the source ranges in Memory Workshop.','sloth_mb_SlothSourceConflict')),{code:'STMB_SLOTH_SOURCE_CONFLICT'});
         }
@@ -4200,7 +4309,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         }
         if(!localPreflight)await assertInheritedSlothUndoClear(ref,getSceneMarkers());
         const previousAuto = automatic ? structuredClone(getSceneMarkers().slothAutomatic) : null;
-        const checkpoint = previousAuto?.chatKey === automaticChatKey && previousAuto?.through < chat.length ?
+        const checkpoint = automatic && getSlothSourceState(true).markers?.slothAutomatic && previousAuto?.chatKey === automaticChatKey && previousAuto?.through < view.chat.length ?
             previousAuto : null;
         const countAutomaticTokens = automatic ? createAutomaticTokenCounter(getTokenCountAsync) : null;
         // Only use the byte bound for a known host tiktoken path. Remote and
@@ -4224,7 +4333,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         // The chat receipt is enough to check an upper bound without fetching
         // either book at every reply. Saved older book entries can narrow this
         // set further, which is checked before starting an AI request.
-        const pending = automatic ? activeSource(ref,null,roleNames,through).source : null;
+        const pending = automatic ? activeSource(ref,null,roleNames,through,null,false,true).source : null;
         if (automatic && !await thresholdMet(pending)) return {saved:false,reason:'below-threshold'};
         const key=getStmbChatKey(ref);
         const readCollectionOrigin=async readSignal=>{
@@ -4267,11 +4376,11 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                 return {saved:false,reason:'no-source'};
             }
             const localIds=interactiveRange?null:local.map(message=>message.id);
-            const localFingerprint=localIds?fingerprintSlothChat(chat,localIds):null;
+            const localFingerprint=localIds?fingerprintSlothChat(sourceView(chat).chat,localIds):null;
             if(interactiveRange)onRangeOpen?.();
             const confirmed=await confirmSlothSourceRange(local,signal,{
                 profile,settings,roleNames,reviewSummaries,createOnSave:initial,...confirmedHide,interactiveRange,localPreview:true,chatLength:chat.length,
-                markedRange,prepareRange:(selected,preview)=>{
+                markedRange,sourceSlot:id=>view.slot(id),prepareRange:(selected,preview)=>{
                     signal?.throwIfAborted();
                     if(getStmbChatKey()!==key)throw slothWriteConflict();
                     const selection=activeSource(ref,null,roleNames,-1,selected,initial,true);
@@ -4281,7 +4390,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                             message.is_user!==shown.is_user||message.send_date!==shown.send_date;
                     }))throw slothWriteConflict();
                     const ids=selection.source.map(message=>message.id);
-                    return {range:selected,selection,fingerprint:fingerprintSlothChat(chat,ids)};
+                    return {range:selected,selection,fingerprint:fingerprintSlothChat(sourceView(chat).chat,ids)};
                 },
             });
             if(!confirmed) return {saved:false,reason:'range-cancelled'};
@@ -4292,8 +4401,8 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
             const previewFingerprint=interactiveRange?confirmed.fingerprint:localFingerprint;
             const verifyPreview=()=>{
                 signal?.throwIfAborted();
-                if(getStmbChatKey()!==key||fingerprintSlothChat(chat,previewIds)!==previewFingerprint||
-                    (!range&&stringify(getSceneMarkers()?.slothManualBoundary??null)!==stringify(originalBoundary)))
+                if(getStmbChatKey()!==key||fingerprintSlothChat(sourceView(chat).chat,previewIds)!==previewFingerprint||
+                    ((!range||view.slots)&&stringify(getSceneMarkers()?.slothManualBoundary??null)!==stringify(originalBoundary)))
                     throw slothWriteConflict();
             };
             verifyPreview();
@@ -4335,6 +4444,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         }
         const {originalBooks}=origin;
         const {source,prior,reviewed}=selectedSource??activeSource(ref,originalBooks.memory,roleNames,-1,range,initial);
+        const sourceOwner=owner?sha256(owner):'',sourceRevision=prior.routes?.length??0;
         const liveSource=source;
         if(!source.length){
             if(!automatic){
@@ -4346,7 +4456,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         const booksFingerprint=[digestSlothSnapshot(originalBooks.nexus),digestSlothSnapshot(originalBooks.memory)];
         const sourceIds=source.map(s=>s.id);
         const fingerprintOptions=undefined;
-        const fingerprint=fingerprintSlothChat(chat,sourceIds,fingerprintOptions);
+        const fingerprint=fingerprintSlothChat(sourceView(chat).chat,sourceIds,fingerprintOptions);
         const profile=collectionProfile(settings, profileIndex, stConnectionProfileId);
         if(!profile)throw Object.assign(new Error(t('Choose an AI profile before starting Sloth collection.','sloth_mb_Runtime_ChooseAnAIProfileBeforeStartingSlothCollection')),{code:'STMB_AI_CONNECTION_REQUIRED'});
         const reviewProfile=reviewSummaries?resolveSlothReviewProfile(settings,profile,reviewChoice):profile;
@@ -4356,7 +4466,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         const checkOrigin=()=>{
             assertSideRenameReady(ref);
             assertSlothLegacyCoverage(reviewed);
-            if(!range&&stringify(getSceneMarkers()?.slothManualBoundary??null)!==stringify(originalBoundary))throw slothWriteConflict();
+            if((!range||view.slots)&&stringify(getSceneMarkers()?.slothManualBoundary??null)!==stringify(originalBoundary))throw slothWriteConflict();
             if (automatic) {
                 const now = getSlothAutomaticSettings(extension_settings.sloth_mb);
                 if (!now.enabled || now.mode !== automatic.mode || now.threshold !== automatic.threshold)
@@ -4365,7 +4475,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
             if(!initial)return assertOrigin(ref,roleNames,sourceIds,fingerprint,fingerprintOptions);
             if(getStmbChatKey()!==getStmbChatKey(ref)||!canStartNexusSetup(ref,settings)||
                 initialCharacterContext(getActiveNexusRoleContext(settings).character)!==characterContext||
-                fingerprintSlothChat(chat,sourceIds)!==fingerprint) {
+                fingerprintSlothChat(sourceView(chat).chat,sourceIds)!==fingerprint) {
                 throw Object.assign(new Error(t('The original chat, character or lorebook setup changed. Verify it before retrying.','sloth_mb_Runtime_TheOriginalChatCharacterOrLorebookSetupChangedVerifyItBeforeRetrying')),{code:'STMB_SLOTH_ORIGIN_CHANGED'});
             }
         };
@@ -4389,7 +4499,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         // pre-dispatch capacity check, collectWithAdaptiveSource processes smaller windows
         // in memory before the existing review and verified commit.
         if(retry&&!automatic)oneTimeRequest=retry.oneTimeRequest;
-        const partialSource=source.at(-1).id<chat.length-1;
+        const partialSource=source.at(-1).id<view.chat.length-1;
         const draftBinding={chatKey:key,roles:roleNames,source:currentChunk.map(m=>m.id),fingerprint:digestSlothSnapshot(fingerprint),books:booksFingerprint};
         const requestConfig=presentResult?stringify([profile,reviewChoice,reviewSummaries,confirmedHide??collectionHide(),getActiveSlothSummaryPreset(settings)]):'';
         if(retry&&(stringify(draftBinding)!==retry.binding||requestConfig!==retry.requestConfig))throw slothWriteConflict();
@@ -4478,7 +4588,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                 const nexus=result.edits.length?stageWholeSlothNexus(books.nexus,result.edits,
                     book=>createWorldInfoEntry(roleNames.nexus,book),nexusOptions):{staged:books.nexus,changes:[]};
                 const memory=result.scenes.length?stageMemoryScenes(books.memory,result.scenes,
-                    book=>createWorldInfoEntry(roleNames.memory,book),{chatId:String(ref.fileName||''),
+                    book=>createWorldInfoEntry(roleNames.memory,book),{chatId:String(ref.fileName||''),sourceOwner,sourceRevision,
                         olderMode:settings.moduleSettings?.nexusOlderSceneMode==='keyword'?'keyword':'vector',position:insertionPositions.memory}).staged:books.memory;
                 runMetric.stagedBatches=(runMetric.stagedBatches??0)+1;
                 return {state:{nexus:nexus.staged,memory},changes:nexus.changes,held:nexus.held};
@@ -4501,22 +4611,22 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                 try{legacyJournal=(await readUndoHistory(ref)).journal;}catch{/* No proof: leave old visibility alone. */}
                 checkBeforeSave();
             }
-            carried=retainedSlothHideTail(prior,chat,legacyJournal,sha256).map(([id])=>id);
+            carried=retainedSlothHideTail(prior,view.chat,legacyJournal,sha256).map(([id])=>id);
         }
         // Extend only the existing Hide input, never the AI source/coverage.
         const hideEvents=carried.length?[...scenes,{messageIds:carried}]:scenes;
-        const approval={hideRanges:hideAfter?getSlothHideRanges(hideEvents,chat,keepRecent,collection.openRanges):[],keepRecent};
+        const approval={hideRanges:hideAfter?view.visibleRanges(getSlothHideRanges(hideEvents,view.chat,keepRecent,collection.openRanges)):[],keepRecent};
         const carryHideIds=carried.filter(id=>approval.hideRanges.some(([a,b])=>a<=id&&id<=b));
         const hideSourceIds=carried.length?[...new Set([...sourceIds,...carried])].sort((a,b)=>a-b):sourceIds;
-        const hideFingerprint=carried.length?fingerprintSlothChat(chat,hideSourceIds,fingerprintOptions):fingerprint;
+        const hideFingerprint=carried.length?fingerprintSlothChat(sourceView(chat).chat,hideSourceIds,fingerprintOptions):fingerprint;
         if(hideAfter&&scenes.length){
             hideTail=[];
             // The existing helper hides a prefix of eligible saved messages.
             // Keep only the remaining eligible suffix, not the open incidents.
             const hiddenThrough=approval.hideRanges.at(-1)?.[1]??-1;
-            if(keepRecent>0)for(const [a,b] of getSlothHideRanges(hideEvents,chat,0,collection.openRanges)){
-                for(let id=Math.max(a,hiddenThrough+1);id<=b;id++)
-                    hideTail.push([id,slothReceiptAnchor(chat,id,sha256)]);
+            if(keepRecent>0||view.slots)for(const [a,b] of getSlothHideRanges(hideEvents,view.chat,0,collection.openRanges)){
+                for(let id=a;id<=b;id++)if(id>hiddenThrough||!view.plain(id))
+                    hideTail.push([id,slothReceiptAnchor(view.chat,id,sha256)]);
             }
         }
         const coverageSummary = () => {
@@ -4532,7 +4642,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
             }
             const inChunk=new Set(currentChunk.map(message=>message.id));
             const unclassified=remaining.filter(id=>(collection.unclassifiedRanges??[]).some(([a,b])=>a<=id&&id<=b));
-            const openRanges=prior.openRanges?.length?nextSlothReceiptOpenRanges(prior,stored,collection.openRanges??[],chat.length):collection.openRanges??[];
+            const openRanges=prior.openRanges?.length?nextSlothReceiptOpenRanges(prior,stored,collection.openRanges??[],view.chat.length):collection.openRanges??[];
             return {savedRanges:slothSourceRanges(covered),remainingRanges:slothSourceRanges(remaining),remainingCount:remaining.length,
                 remainingInRange:remaining.filter(id=>inChunk.has(id)).length,unclassifiedRanges:slothSourceRanges(unclassified),openRanges};
         };
@@ -4563,7 +4673,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         if(scenes.length||createMain) {
             const memoryStage=scenes.length?stageMemoryScenes(originalBooks.memory,scenes,
                 book=>createWorldInfoEntry(roleNames.memory,book),{
-                    chatId:String(ref.fileName||''),
+                    chatId:String(ref.fileName||''),sourceOwner,sourceRevision,
                     olderMode:settings.moduleSettings?.nexusOlderSceneMode==='keyword'?'keyword':'vector',position:insertionPositions.memory,
                 }):null;
             const staged=memoryStage?.staged??structuredClone(originalBooks.memory);
@@ -4643,10 +4753,13 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         showProgress('Saving', 'sloth_mb_Jobs_Saving',{phase:2});
         verifySide();
         await readReviewedChat(ref,hideSourceIds,hideFingerprint,{...fingerprintOptions,requireCurrentChat:true,verifyStored: stored => {
-            const storedCoverage=initial?null:getSlothLegacyCoverage(stored[0].chat_metadata.sloth_mb,getStmbChatKey(ref),roleNames);
+            const disk=stored[0].chat_metadata;
+            if((disk.integrity??null)!==owner)throw slothWriteConflict();
+            const storedCoverage=initial||!disk.sloth_mb?.slothLegacyCoverage?null:
+                getSlothLegacyCoverage(sourceState(stored.slice(1),disk.sloth_mb,key,disk.integrity??null,sha256,fingerprintSlothReviewedRanges).markers,key,roleNames);
             if (stringify(storedCoverage) !== stringify(reviewed)) throw Object.assign(new Error(t('The reviewed ranges changed during collection.','sloth_mb_Runtime_TheReviewedRangesChangedDuringCollection')),{code:'STMB_SLOTH_COVERAGE_CHANGED'});
-            assertSlothLegacyCoverage(reviewed,stored.slice(1));
-            if(!range&&stringify(stored[0].chat_metadata.sloth_mb?.slothManualBoundary??null)!==stringify(originalBoundary))throw slothWriteConflict();
+            assertSlothLegacyCoverage(reviewed,sourceView(stored.slice(1)).chat);
+            if((!range||view.slots)&&stringify(stored[0].chat_metadata.sloth_mb?.slothManualBoundary??null)!==stringify(originalBoundary))throw slothWriteConflict();
         }});
         signal?.throwIfAborted();
         if(scenes.length||edits.length){
@@ -4671,7 +4784,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                     {name:roles[role],original:originalBooks[role],staged:originalBooks[role]}));
                 // Optional history failure must not discard a valid paid collection.
                 try {
-                    let journal=createSlothUndoJournal({id,chatKey:key,roles,states:undoStates,chat,
+                    let journal=createSlothUndoJournal({id,chatKey:key,roles,states:undoStates,chat:view.chat,
                         sourceIds:[...new Set([...currentChunk.map(m=>m.id),...carryHideIds])].sort((a,b)=>a-b),markers:currentMarkers,chatIds:[ref.fileName,ref.chatId],
                         hideRanges:approval.hideRanges},sha256);
                     for(const state of states.filter(s=>!undoStates.some(u=>u.name===s.name)))journal=appendSlothUndoBook(journal,undoBaseline(state),sha256);
@@ -4722,7 +4835,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         }
         runMetric.receiptVerified=scenes.length||edits.length?receiptVerified:null;
         failurePhase='hide';
-        const hideRanges = approval.hideRanges.length ? getSlothHideRanges(hideEvents,chat,approval.keepRecent,collection.openRanges) : [];
+        const hideRanges = approval.hideRanges.length ? view.visibleRanges(getSlothHideRanges(hideEvents,view.chat,approval.keepRecent,collection.openRanges)) : [];
         let hiddenMessages=0;
         if (!receiptVerified) hiddenMessages=hideRanges.length?null:0;
         else if (hideRanges.length) {
@@ -4730,9 +4843,10 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                 let remaining = [...hideSourceIds];
                 assertOrigin(ref,roleNames,remaining,hideFingerprint,fingerprintOptions);
                 for (const [start,end] of hideRanges) {
-                    const expected = fingerprintSlothChat(chat,remaining.filter(id=>id<start||id>end),fingerprintOptions);
+                    const expected = fingerprintSlothChat(sourceView(chat).chat,remaining.filter(id=>id<start||id>end),fingerprintOptions);
                     await readCurrentSlothChatForWrite(ref);
-                    await hideChatMessageRange(start,end,false);
+                    if(sourceView(chat)!==view||!view.plain(start)||!view.plain(end))throw slothWriteConflict();
+                    await hideChatMessageRange(view.slot(start),view.slot(end),false);
                     remaining = remaining.filter(id=>id<start||id>end);
                     assertOrigin(ref,roleNames,remaining,expected,fingerprintOptions);
                 }
@@ -4775,7 +4889,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
                     if(index>=0)journal.books[index]=bookInverse({name,original:{...original,...patch},staged:{...staged,...patch}},sha256);
                 }
                 const ready=readySlothUndoJournal(journal,stored[0].chat_metadata.sloth_mb?.slothCollection,sha256);
-                validateSlothUndoOrigin(ready,{chatKey:key,roles:ready.roles,markers:getSceneMarkers(),chat},sha256);
+                validateSlothUndoOrigin(ready,{chatKey:key,roles:ready.roles,markers:getSceneMarkers(),chat:view.chat},sha256);
                 await writeUndoHistory(undoHistory,ready);
                 if(completion)completion.undoId=ready.id;
             }catch(error){if(typeof slothDebug!=='undefined')slothDebug.error('undo.history.failed',error,failureContext(),'warning');}
@@ -5905,13 +6019,15 @@ export async function runSlothUndoLatest({onNotice,automatic=false,expectedId=''
         if(expectedId&&(journal.id!==expectedId||journal.phase!=='ready'))throw slothWriteConflict();
         if(automatic&&!conflict)return {saved:false};
         const editMode=!automatic&&conflict?.reason==='edit'?'undo':null;
-        const proof=conflict?verifiedSlothDeletionRebase(conflict,chat,sha256):null;
+        const view=sourceView(chat);
+        const proof=conflict?verifiedSlothDeletionRebase(conflict,view.chat,sha256):null;
+        if(journal.hiddenIds.some(id=>view.chat[id]&&!view.plain(id)))throw slothWriteConflict();
         if(automatic&&(!proof||chat.length!==proof.currentLength))return {saved:false,reason:'unverified-tail'};
         const verifySource=()=>{
             const live=getSceneMarkers(),now=getSlothSourceConflict(live,key);
             if(canonicalSlothWriteSnapshot(now??null)!==canonicalSlothWriteSnapshot(conflict??null)||
                 (now&&canonicalSlothWriteSnapshot(verifiedSlothDeletionRebase(now,chat,sha256))!==canonicalSlothWriteSnapshot(proof)))throw slothWriteConflict();
-            return validateSlothUndoOrigin(journal,{chatKey:key,roles,markers:live,chat,deletion:proof,editMode},sha256);
+            return validateSlothUndoOrigin(journal,{chatKey:key,roles,markers:live,chat:view.chat,deletion:proof,editMode},sha256);
         };
         const verifyPersisted=async()=>{
             const stored=await readCurrentSlothChatForWrite(ref);
@@ -5962,7 +6078,7 @@ export async function runSlothUndoLatest({onNotice,automatic=false,expectedId=''
         },{equals:(a,b)=>canonicalSlothWriteSnapshot(a)===canonicalSlothWriteSnapshot(b),label:'Sloth collection undo'});
         if(journal.hiddenIds?.length){
             undoPhase='hide';
-            const remaining=journal.hiddenIds.filter(id=>(!proof||id<proof.start)&&chat[id]?.is_system===true);
+            const remaining=journal.hiddenIds.filter(id=>(!proof||id<proof.start)&&view.chat[id]?.is_system===true).map(id=>view.slot(id));
             for(const [start,end] of slothSourceRanges(remaining)){
                 verify();await verifyPersisted();verify();
                 const restored=canonicalSlothWriteSnapshot(chat.map((message,id)=>id>=start&&id<=end
@@ -6296,10 +6412,10 @@ export async function prepareSlothBranch({copy=false}={}){
         const stages=new Map();
         if(copy)for(const [source,book] of sources){
             const kind=source===parentRoles.nexus?'nexus':source===parentRoles.memory?'memory':'side';
-            stages.set(mappings.get(source),stageSlothBranchBook(book,{parent,child:ref,parentRoles,childRoles,mappings,sourceName:source,kind,chatLength:chat.length}));
+            stages.set(mappings.get(source),stageSlothBranchBook(book,{parent,child:ref,parentRoles,childRoles,mappings,sourceName:source,kind,chatLength:sourceView(chat).chat.length,sourceOwner:chat_metadata.integrity?sha256(chat_metadata.integrity):null}));
         }else for(const [kind,name] of Object.entries(childRoles))stages.set(name,{entries:{},extensions:{stmbSlothBranchCopy:{version:1,avatar:ref.avatarUrl,branchChat:ref.fileName,kind,sourceName:''}}});
         const stageMarkers=markers=>{
-            const next=stageSlothBranchMarkers(markers,parentMarkers,{parentKey,childKey:key,parentRoles,childRoles,chatLength:chat.length,copy});
+            const next=stageSlothBranchMarkers(markers,parentMarkers,{parentKey,childKey:key,parentRoles,childRoles,chatLength:sourceView(chat).chat.length,copy,owner:chat_metadata.integrity??null});
             if(copy)for(const {id,source} of bindings){
                 const checkpoint=parentMarkers.slothTrackerCheckpoints?.[id];
                 if(!source||checkpoint?.version!==1||checkpoint.chatKey!==parentKey||!Number.isSafeInteger(checkpoint.checkedThrough)||checkpoint.checkedThrough<0||checkpoint.checkedThrough>checkpoint.attemptedThrough||checkpoint.attemptedThrough>=chat.length)continue;

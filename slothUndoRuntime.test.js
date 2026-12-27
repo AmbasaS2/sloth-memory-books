@@ -1,3 +1,4 @@
+import {sourceView} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -31,7 +32,7 @@ function fixture({automatic=false,failReceipt=false,cancel=false,hide=false,fail
     const stored=()=>[{chat_metadata:{sloth_mb:clone(persisted)}},...clone(storedChat)];
     const conflict=()=>new Error('persisted conflict');
     const check=()=>{if(snapshot(storedChat)!==snapshot(chat)||snapshot(persisted)!==snapshot(markers))throw conflict();};
-    const env={structuredClone,Map,Set,console,collectorBusy:false,isSlothRoleSyncPending:()=>false,
+    const env={sourceView,structuredClone,Map,Set,console,collectorBusy:false,isSlothRoleSyncPending:()=>false,
         getCurrentStmbChatRef:()=>ref,getStmbChatKey:()=>chatKey,extension_settings:{sloth_mb:{moduleSettings:{slothAutoRollbackEnabled:true}}},
         recentSlothCollectionResult:{chatKey},getSlothRecentCollectionResult:()=>true,
         getMemoryBooksMode:()=> 'sloth',getSceneMarkers:()=>markers,chat,getNexusRoleResolutionForChatRef:role=>({name:roles[role]}),

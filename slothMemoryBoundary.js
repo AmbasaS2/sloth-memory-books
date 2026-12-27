@@ -128,7 +128,7 @@ export function createSlothBoundaryResolver(fingerprint){
                 return null;
             }
             let bookRanges=EMPTY_RANGES;
-            if(memoryBook){
+            if(memoryBook&&chatIds.length){
                 const identity=JSON.stringify([chatKey,roles.memory,chatIds]);
                 if(bookCache?.book!==memoryBook||bookCache.identity!==identity){
                     bookCache={book:memoryBook,identity,name:roles.memory,ranges:readSlothBookCoverage(memoryBook,chatIds)};

@@ -1,3 +1,4 @@
+import {sourceView} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -96,7 +97,7 @@ test('completed and shared-open source remain separate, revisit only explicit op
     assert.deepEqual(open,[[1,1],[4,4]]);
     const receipt={...prior,openRanges:open};
     const sourceText=readFileSync(new URL('./nexusCollectorRuntime.js',import.meta.url),'utf8');
-    const env={chat,getSceneMarkers:()=>({slothCollection:receipt}),getStmbChatKey:()=>chatKey,
+    const env={chat,getSlothSourceState:()=>({view:sourceView(chat),markers:{slothCollection:receipt}}),getSceneMarkers:()=>({slothCollection:receipt}),getStmbChatKey:()=>chatKey,
         getSlothLegacyCoverage:()=>null,assertSlothLegacyCoverage(){},manualSlothBoundary:()=>null,
         mergeSlothCoverageRanges,readSlothBookCoverage,slothReceiptOpenRanges};
     const activeSource=runInNewContext(sourceText.slice(sourceText.indexOf('function activeSource('),sourceText.indexOf('function readableSegments('))+'\nactiveSource',env);

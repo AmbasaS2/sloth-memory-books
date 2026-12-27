@@ -7,6 +7,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.111
+
+- When deletions or inline summaries shift message numbers, saved memories reconnect to verifiable originals. Chats sharing a lorebook keep separate collection progress.
+- Collection includes eligible originals inside InlineSummary groups. Hidden, skipped and pre-start messages stay excluded.
+- If asked to check the source, open Memory Workshop → Register ranges to skip. Compare the saved memories with this chat and enter only ranges already saved.
+- Source tracking now takes less space. Back up chats, lorebooks, settings and recovery files together before updating. After saving in the new format, downgrading the extension alone can misidentify collected ranges.
+
+- 메시지를 삭제하거나 인라인 요약으로 묶어 번호가 바뀌어도 확인 가능한 원문은 기존 기억에 다시 연결합니다. 같은 로어북을 쓰는 채팅도 수집 진행 상태는 따로 관리합니다.
+- InlineSummary 안에 남은 미수집 원문도 수집합니다. 숨긴 원문, 시작점 이전과 건너뛴 구간은 제외합니다.
+- 원문 확인이 필요하면 기억 정비소의 ‘요약 건너뛸 구간 등록’에서 현재 채팅과 기억을 대조하고 이미 저장한 구간만 지정하세요.
+- 원문 확인 정보의 저장 용량을 줄였습니다. 업데이트 전에 채팅과 로어북, 설정, 복구 파일을 함께 백업하세요. 새 형식으로 저장한 뒤에는 확장만 이전 버전으로 되돌리면 수집 범위가 어긋날 수 있습니다.
+
 ## 9.5.0-ambasa.110
 
 - Keep independent prompt edits across settings and Memory Workshop. If a prompt changed elsewhere, the editor keeps the draft for review.

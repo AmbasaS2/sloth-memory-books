@@ -15,15 +15,14 @@ const number = value => Number(value).toLocaleString();
 const ranges = values => values.map(([a, b]) => a === b ? '#' + a : '#' + a + '–#' + b).join(', ') || '—';
 const pair = (key, value) => '<dt>' + html(key) + '</dt><dd>' + html(value) + '</dd>';
 const summary = contents => '<dl class="sloth_mb-mini-range-summary">' + contents + '</dl>';
-const sourceRange = messages => ranges(slothSourceRanges(messages.map(message => message.id)));
 const icon = name => '<i class="fa-solid fa-' + name + '" aria-hidden="true"></i>';
 const heading = (title, glyph) => '<h3 class="sloth_mb-collection-heading">' + icon(glyph) + html(title) + '</h3>';
 
-function firstSourceIndexAtOrAfter(messages, id) {
+function firstSourceIndexAtOrAfter(messages, id, sourceSlot) {
     let low = 0, high = messages.length;
     while (low < high) {
         const middle = Math.floor((low + high) / 2);
-        if (messages[middle].id < id) low = middle + 1;
+        if (sourceSlot(messages[middle].id) < id) low = middle + 1;
         else high = middle;
     }
     return low;
@@ -31,7 +30,7 @@ function firstSourceIndexAtOrAfter(messages, id) {
 
 export async function showSlothCollectionPreflight(messages, {
     roleNames, profileName, promptName, maxResponseTokens, hideAfter, keepRecent, reviewSummaries, createOnSave,
-    interactiveRange, localPreview=false, chatLength, markedRange, prepareRange, show,
+    interactiveRange, localPreview=false, chatLength, markedRange, prepareRange, sourceSlot=id=>id, show,
 }) {
     const title = interactiveRange ? tr('SlothMiniPartial', 'Collect a range') : tr('SlothCollectionTitle', 'Collect memories');
     const root = document.createElement('div');
@@ -66,12 +65,13 @@ export async function showSlothCollectionPreflight(messages, {
     const remainingSummary = root.querySelector('[data-sloth_mb-run-remaining]');
     const focus = root.querySelector('[data-sloth_mb-run-focus]');
     let confirmed = null;
-    const selectRange = range => range ? messages.slice(firstSourceIndexAtOrAfter(messages, range[0]),
-        firstSourceIndexAtOrAfter(messages, range[1] + 1)) : [];
+    const slots=rows=>slothSourceRanges([...new Set(rows.map(m=>sourceSlot(m.id)))]);
+    const selectRange = range => range ? messages.slice(firstSourceIndexAtOrAfter(messages, range[0],sourceSlot),
+        firstSourceIndexAtOrAfter(messages, range[1] + 1,sourceSlot)) : [];
     const display = (rows, note = '', knownRanges = null) => {
         const count = number(rows.length);
         rangeSummary.innerHTML = '<div><small>' + html(label('Source', 'Messages to collect')+(localPreview?' ('+tr('Clip_FormatPreview','Preview')+')':'')) +
-            '</small><strong>' + html(knownRanges ? ranges(knownRanges) : sourceRange(rows)) + '</strong></div>' +
+            '</small><strong>' + html(ranges(knownRanges??slots(rows))) + '</strong></div>' +
             '<span class="sloth_mb-collection-count">' + html(label('SourceCount', '{{count}} messages').replace('{{count}}', count)) + '</span>' +
             (note ? '<small class="sloth_mb-collection-range-note">' + html(note) + '</small>' : '');
     };
@@ -119,7 +119,7 @@ export async function showSlothCollectionPreflight(messages, {
     if (rangeInput) {
         // Only this static preview uses the local receipt; authoritative book
         // coverage will be checked after confirmation.
-        const remaining = slothSourceRanges(messages.map(message => message.id));
+        const remaining = slots(messages);
         if (remainingSummary) remainingSummary.innerHTML = '<div><small>' +
             html(label('Remaining', 'Messages left ({{count}})').replace('{{count}}', number(messages.length)) +
                 ' (' + tr('Clip_FormatPreview', 'Preview') + ')') + '</small><strong>' +
