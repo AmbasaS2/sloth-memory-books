@@ -15,7 +15,10 @@ Select the question mark in Memory Books to start the guide at the open settings
 
 메모리북에서 물음표를 누르면 열어 둔 설정이나 기억 정비소부터 안내합니다.
 
-## Updating to 9.5.0-ambasa.111 / 업데이트 안내
+## Updating to 9.5.0-ambasa.112 / 업데이트 안내
+
+If a linked note fails, retry the failed notes before saving or save the reviewed results without them. Check the NPC book connection if it belongs to another story.
+사이드 기록이 실패하면 저장 전에 실패 항목만 재시도하거나 정상 결과만 저장할 수 있습니다. 다른 이야기의 NPC 기록장이 표시되면 기록장 연결을 확인하세요.
 
 Back up your SillyTavern user data before updating. Use the extension update button and reload.
 After saving new collection records, keep this version or later. If a downgrade is necessary, back up your latest data separately and restore the matching pre-update data together with the older extension.

@@ -122,7 +122,7 @@ export function canBindSlothNpcBook(settings,ref,name,chatScope){
 function assertAdoptionOwner(book,storyKey){
     if(!book?.entries||typeof book.entries!=='object'||Array.isArray(book.entries)||!storyKey)throw new Error('Invalid NPC lorebook.');
     const marker=book.extensions?.stmbSlothNpcBook;
-    if(marker&&(marker.version!==1||marker.storyKey!==storyKey))throw new Error('The NPC lorebook belongs to a different story.');
+    if(marker&&(marker.version!==1||marker.storyKey!==storyKey))throw Object.assign(new Error('The NPC lorebook belongs to a different story.'),{code:'STMB_SLOTH_NPC_STORY'});
     for(const entry of Object.values(book.entries)){
         const npc=entry?.STMB_slothNpcRecord;
         if(npc&&(npc.version!==1||npc.storyKey!==storyKey||!marker))throw new Error('An NPC record belongs to a different story.');
@@ -179,7 +179,7 @@ export function stageSlothNpcAdoption({book,identities,ref,storyKey,nexus,source
 
 export function listSlothNpcRecords(book,storyKey){
     if(book?.extensions?.stmbSlothNpcBook?.version!==1||book.extensions.stmbSlothNpcBook.storyKey!==storyKey)
-        throw new Error('The NPC lorebook belongs to a different story.');
+        throw Object.assign(new Error('The NPC lorebook belongs to a different story.'),{code:'STMB_SLOTH_NPC_STORY'});
     return Object.values(book.entries||{}).flatMap(entry=>{
         const record=entry?.STMB_slothNpcRecord;
         if(record?.version!==1||record.storyKey!==storyKey||!label(record.name)||!Array.isArray(record.aliases)||

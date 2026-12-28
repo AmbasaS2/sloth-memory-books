@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "NPC 记录簿与当前故事不符。请检查 Nexus 和 Memory 的关联。原记录簿不会被修改。",
+    "sloth_mb_SideBookMissing": "找不到保存目标。请检查关联的世界书。",
+    "sloth_mb_SideLinkConflict": "请检查侧边提示词的关联和目标条目。",
+    "sloth_mb_SideRequestFailed": "侧边提示词请求失败。",
+    "sloth_mb_SideInvalidResponse": "响应不完整或格式无效。",
+    "sloth_mb_SideProcessingFailed": "无法准备侧边提示词结果。",
+    "sloth_mb_SideRetryChanged": "目标或设置已更改，未保存。请检查关联和原文。",
+    "sloth_mb_SideHeld": "未保存",
+    "sloth_mb_SideRetryOnly": "重试失败项",
     "sloth_mb_NexusHoldTitle": "暂缓的 Nexus 提案",
     "sloth_mb_NexusHoldHint": "请在记忆书中查看暂缓的 Nexus 提案。",
     "sloth_mb_NexusHoldTarget": "目标不存在或不明确。",

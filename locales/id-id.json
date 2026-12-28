@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "Buku NPC tidak sesuai dengan cerita ini. Periksa tautan Nexus dan Memory. Buku asli tidak diubah.",
+    "sloth_mb_SideBookMissing": "Tujuan tidak ditemukan. Periksa buku yang ditautkan.",
+    "sloth_mb_SideLinkConflict": "Periksa tautan prompt samping dan entri tujuan.",
+    "sloth_mb_SideRequestFailed": "Permintaan prompt samping gagal.",
+    "sloth_mb_SideInvalidResponse": "Respons tidak lengkap atau tidak valid.",
+    "sloth_mb_SideProcessingFailed": "Hasil prompt samping tidak dapat disiapkan.",
+    "sloth_mb_SideRetryChanged": "Tujuan atau pengaturan berubah. Tidak ada yang disimpan. Periksa tautan dan teks asli.",
+    "sloth_mb_SideHeld": "Tidak disimpan",
+    "sloth_mb_SideRetryOnly": "Ulangi yang gagal",
     "sloth_mb_NexusHoldTitle": "Usulan Nexus tertunda",
     "sloth_mb_NexusHoldHint": "Tinjau usulan Nexus yang ditunda di Memory Books.",
     "sloth_mb_NexusHoldTarget": "Target tidak ada atau ambigu.",

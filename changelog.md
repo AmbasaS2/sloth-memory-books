@@ -7,6 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ← [Back to README](readme.md)
 
+## 9.5.0-ambasa.112
+
+- Review valid memories even if a linked Side Prompt or NPC book cannot be used. Retry failed requests before saving without regenerating accepted drafts.
+- 사이드 프롬프트나 NPC 기록장에 문제가 생겨도 정상 기억을 검토할 수 있습니다. 저장 전에 실패한 요청만 다시 실행할 수 있습니다.
+
 ## 9.5.0-ambasa.111
 
 - When deletions or inline summaries shift message numbers, saved memories reconnect to verifiable originals. Chats sharing a lorebook keep separate collection progress.

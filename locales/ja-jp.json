@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "NPC記録帳が現在の物語と一致しません。NexusとMemoryの接続を確認してください。元の記録帳は変更されません。",
+    "sloth_mb_SideBookMissing": "保存先がありません。接続先のロアブックを確認してください。",
+    "sloth_mb_SideLinkConflict": "サイドプロンプトの接続と保存先の項目を確認してください。",
+    "sloth_mb_SideRequestFailed": "サイドプロンプトのリクエストに失敗しました。",
+    "sloth_mb_SideInvalidResponse": "応答が不完全か、形式が正しくありません。",
+    "sloth_mb_SideProcessingFailed": "サイドプロンプトの結果を準備できませんでした。",
+    "sloth_mb_SideRetryChanged": "対象または設定が変わったため保存しませんでした。接続と原文を確認してください。",
+    "sloth_mb_SideHeld": "保存対象外",
+    "sloth_mb_SideRetryOnly": "失敗した項目を再試行",
     "sloth_mb_NexusHoldTitle": "保留中のNexus提案",
     "sloth_mb_NexusHoldHint": "メモリーブックで保留中の Nexus 提案をご確認ください。",
     "sloth_mb_NexusHoldTarget": "対象が不明または見つかりません。",

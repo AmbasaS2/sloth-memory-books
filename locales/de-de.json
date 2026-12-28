@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "Das NPC-Buch passt nicht zu dieser Geschichte. Prüfen Sie die Zuordnung zu Nexus und Memory. Das ursprüngliche Buch bleibt unverändert.",
+    "sloth_mb_SideBookMissing": "Das Ziel fehlt. Prüfen Sie das verknüpfte Lorebook.",
+    "sloth_mb_SideLinkConflict": "Prüfen Sie die Verknüpfung des Nebenprompts und den Zieleintrag.",
+    "sloth_mb_SideRequestFailed": "Anfrage für den Nebenprompt fehlgeschlagen.",
+    "sloth_mb_SideInvalidResponse": "Die Antwort ist unvollständig oder ungültig.",
+    "sloth_mb_SideProcessingFailed": "Das Ergebnis des Nebenprompts konnte nicht vorbereitet werden.",
+    "sloth_mb_SideRetryChanged": "Ziel oder Einstellungen wurden geändert. Nichts gespeichert. Prüfen Sie Verknüpfung und Originaltext.",
+    "sloth_mb_SideHeld": "Nicht gespeichert",
+    "sloth_mb_SideRetryOnly": "Fehlgeschlagene erneut versuchen",
     "sloth_mb_NexusHoldTitle": "Zurückgestellte Nexus-Vorschläge",
     "sloth_mb_NexusHoldHint": "Prüfen Sie die zurückgestellten Nexus-Vorschläge in Memory Books.",
     "sloth_mb_NexusHoldTarget": "Ziel fehlt oder ist mehrdeutig.",

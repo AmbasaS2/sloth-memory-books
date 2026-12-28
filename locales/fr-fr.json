@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "Le livre des PNJ ne correspond pas à cette histoire. Vérifiez son lien avec Nexus et Memory. Le livre original reste intact.",
+    "sloth_mb_SideBookMissing": "Destination introuvable. Vérifiez le livre associé.",
+    "sloth_mb_SideLinkConflict": "Vérifiez le lien de la consigne annexe et l’entrée cible.",
+    "sloth_mb_SideRequestFailed": "Échec de la requête de la consigne annexe.",
+    "sloth_mb_SideInvalidResponse": "Réponse incomplète ou invalide.",
+    "sloth_mb_SideProcessingFailed": "Impossible de préparer le résultat de la consigne annexe.",
+    "sloth_mb_SideRetryChanged": "La cible ou les réglages ont changé. Rien n’a été enregistré. Vérifiez le lien et le texte source.",
+    "sloth_mb_SideHeld": "Non enregistré",
+    "sloth_mb_SideRetryOnly": "Réessayer les échecs",
     "sloth_mb_NexusHoldTitle": "Propositions Nexus en attente",
     "sloth_mb_NexusHoldHint": "Consultez les propositions Nexus en attente dans Memory Books.",
     "sloth_mb_NexusHoldTarget": "Cible absente ou ambiguë.",

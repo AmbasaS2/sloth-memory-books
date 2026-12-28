@@ -215,7 +215,10 @@ export function getStandaloneSlothSidePresets(settings, ref) {
 // Persistent checkboxes still control collection follow-ups and the existing
 // opt-in tracker schedule. Standalone selection never changes those settings.
 export function getRunnableSlothSidePresets(settings, ref) {
-    return collectConfiguredSideDestinations(settings,ref,true);
+    const slots=settings?.moduleSettings?.slothSideSlots?.[ref?.avatarUrl];
+    // The NPC switch is separate. Older settings have no explicit card list.
+    return collectConfiguredSideDestinations(settings,ref,true).filter(preset=>
+        preset.id===SLOTH_NPC_RECORDS_ID || !Array.isArray(slots) || slots.includes(preset.id));
 }
 
 export function pickSlothSidePresets(settings, ids, ref) {

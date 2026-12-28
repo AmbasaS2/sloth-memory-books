@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "O livro de NPCs não corresponde a esta história. Verifique o vínculo com Nexus e Memory. O original permanece intacto.",
+    "sloth_mb_SideBookMissing": "Destino não encontrado. Verifique o livro vinculado.",
+    "sloth_mb_SideLinkConflict": "Verifique o vínculo do prompt secundário e a entrada de destino.",
+    "sloth_mb_SideRequestFailed": "Falha na solicitação do prompt secundário.",
+    "sloth_mb_SideInvalidResponse": "A resposta está incompleta ou é inválida.",
+    "sloth_mb_SideProcessingFailed": "Não foi possível preparar o resultado do prompt secundário.",
+    "sloth_mb_SideRetryChanged": "O destino ou as configurações mudaram. Nada foi salvo. Verifique o vínculo e o texto original.",
+    "sloth_mb_SideHeld": "Não salvo",
+    "sloth_mb_SideRetryOnly": "Repetir itens com falha",
     "sloth_mb_NexusHoldTitle": "Propostas pendentes do Nexus",
     "sloth_mb_NexusHoldHint": "Revise as propostas pendentes do Nexus em Memory Books.",
     "sloth_mb_NexusHoldTarget": "Destino ausente ou ambíguo.",

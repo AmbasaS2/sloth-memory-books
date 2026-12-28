@@ -3,6 +3,8 @@ const MAX_RECORDS = 200;
 const MAX_CHARS = 96 * 1024;
 // Only closed vocabularies may cross into the log or persisted run history.
 const FAILURE_CODES = new Set([
+    'STMB_SLOTH_NPC_STORY','STMB_SLOTH_SIDE_CHANGED','STMB_SLOTH_SIDE_MISSING','STMB_SLOTH_SIDE_TARGET',
+    'STMB_SLOTH_SIDE_RESPONSE','STMB_SLOTH_SIDE_PROCESS','STMB_SLOTH_SAVE_FAILED','STMB_SLOTH_RESPONSE_INVALID','STMB_SLOTH_PROCESS_FAILED',
     'STMB_SLOTH_SOURCE_CONFLICT','STMB_SLOTH_UNDO_SOURCE','STMB_SLOTH_UNDO_VISIBILITY',
     'STMB_SLOTH_UNDO_BOOK','STMB_SLOTH_UNDO_HISTORY','STMB_SLOTH_UNDO_BOUNDARY','STMB_SLOTH_UNDO_MISSING',
     'STMB_SLOTH_WORKSHOP_SCHEMA','STMB_SLOTH_WORKSHOP_EXTRACTION','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_EVIDENCE',
@@ -16,6 +18,8 @@ const FAILURE_CODES = new Set([
     'STMB_SLOTH_TRANSLATION_INVALID','STMB_SLOTH_TRANSLATION_AMBIGUOUS_EDIT','PROVIDER_TRUNCATION','PROVIDER_TRUNCATION_FLAG',
 ]);
 const failureFields = {
+    step:['destination','target','generate','provider','validation','processing','write','receipt','retry'],
+    retryScope:['none','collection','side'],
     phase: ['prepare','request','response','review','stage','side','save','receipt','hide','finalize'],
     errorName: ['Error','TypeError','ReferenceError','SyntaxError','RangeError','NetworkError','TimeoutError','AbortError','NotAllowedError','QuotaExceededError','SecurityError'],
     operation: ['collect','partial','home-partial','catchup','side','boundary-set','boundary-clear','nexus-health','nexus-health-review',
@@ -38,7 +42,7 @@ export function cleanSlothFailure(value) {
 const REASONS = new Set(['protected-anchors','output-wrapper','protected-tokens','numbers','missing-text','punctuation','line-structure','title-delimiters','keyword-count','empty','invalid-json','timeout','aborted','swipe-source-unavailable','no-mes-and-no-msg','empty-text','invalid-message-id','runaway-repetition','unsupported-invented-kinship','coverage-all','empty-filter','all','filtered','adaptive','native','budget-only','strict','balanced','generous','lenient','bonus','preparing','running','retry','ready','done','cancelled','failed','error','success','partial','content','comment','key','keysecondary','main','selected','google','ai','profile','deepl','google-translate','openai','kobold','standalone','editor','manual','automatic','open','original','translation','ko','en','AbortError','TypeError','SyntaxError','RangeError','Error','NetworkError','TimeoutError','NotAllowedError']);
 for (const values of Object.values(failureFields)) for (const value of values) REASONS.add(value);
 for (const code of FAILURE_CODES) REASONS.add(code);
-const SAFE_FIELD = /^(?:requestPhase|requestStatus|finishReason|recovery|saveStarted|saveCompleted|retryable|responseValidated|partialRecovery|receiptVerified|count|total|length|size|duration|elapsedMs|requestMs|idx|start|end|from|to|status|statusCode|reason|issues|field|mode|phase|preset|kind|level|source|operation|scope|engine|sideSaved|hiddenMessages|partialSelected|errorName|errorCode|version|success|succeeded|partial|failed|skipped|review|independent|automatic|onOpen|missingOnly|complete|incomplete|enabled|preview|has\w+|is\w+|\w*(?:Count|Length|Tokens|Ms|Entries|Batches|Requests|Chars|Parts|Size)|selected|accepted|injected|assessed|unassessed|processed|eligible|candidates|activated|dropped|locations|events|footsteps|rooms|messages|trackedPeople|discoveries|managedItems|recommendations|sourceLength|resultLength|domLen|msgLen|swipeId|rawId|tokenCount|retry|pieces|warning|rejected|inputTokens|outputTokens|recovered|corrections|restored|autoFix|matched|nativeCount|truncated|promptLimited|skippedOnlyWhenSpeaking|budget|used|limit)$/;
+const SAFE_FIELD = /^(?:mainValidated|step|retryScope|requestPhase|requestStatus|finishReason|recovery|saveStarted|saveCompleted|retryable|responseValidated|partialRecovery|receiptVerified|count|total|length|size|duration|elapsedMs|requestMs|idx|start|end|from|to|status|statusCode|reason|issues|field|mode|phase|preset|kind|level|source|operation|scope|engine|sideSaved|hiddenMessages|partialSelected|errorName|errorCode|version|success|succeeded|partial|failed|skipped|review|independent|automatic|onOpen|missingOnly|complete|incomplete|enabled|preview|has\w+|is\w+|\w*(?:Count|Length|Tokens|Ms|Entries|Batches|Requests|Chars|Parts|Size)|selected|accepted|injected|assessed|unassessed|processed|eligible|candidates|activated|dropped|locations|events|footsteps|rooms|messages|trackedPeople|discoveries|managedItems|recommendations|sourceLength|resultLength|domLen|msgLen|swipeId|rawId|tokenCount|retry|pieces|warning|rejected|inputTokens|outputTokens|recovered|corrections|restored|autoFix|matched|nativeCount|truncated|promptLimited|skippedOnlyWhenSpeaking|budget|used|limit)$/;
 function safeCode(value) {
     return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(value) ? value : 'diagnostic';
 }
@@ -101,7 +105,7 @@ export function createSlothDebugLog(extension, version) {
             try {
                 const details = cleanSlothFailure({ ...data,
                     errorName: failureFields.errorName.includes(error?.name) ? error.name : 'Error',
-                    errorCode: [error?.code, error?.cause?.code].find(code => FAILURE_CODES.has(code)),
+                    errorCode: [error?.code, error?.cause?.code, data?.errorCode].find(code => FAILURE_CODES.has(code)),
                     statusCode: error?.status ?? error?.statusCode ?? error?.cause?.status ?? error?.cause?.statusCode,
                     partialRecovery: error?.partialRecovery,
                 });
@@ -313,4 +317,4 @@ export function mountSlothDebugPanel(host,log,{getPopup,getLocale,beforeOpen}={}
     return button;
 }
 
-export const slothDebug = createSlothDebugLog("Memory Books", "9.5.0-ambasa.111");
+export const slothDebug = createSlothDebugLog("Memory Books", "9.5.0-ambasa.112");

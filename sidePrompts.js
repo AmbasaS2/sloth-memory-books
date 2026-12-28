@@ -1733,7 +1733,10 @@ export async function proposeReviewedNpcRecords(preset,destination,source,profil
     try{
         const raw=await runSidePromptAttempt({taskLabel:'SidePrompts:npcRecords',finalPrompt:buildSlothNpcPrompt({records,source,fromLorebook,blockOrder:fromLorebook ? undefined : extension_settings?.sloth_mb?.moduleSettings?.promptBlockOrders?.sidePrompt}),
             conn:resolveSidePromptConnection(profile),runEpoch:task.epoch,signal,onRequestMetric,singleAttempt:true,timeoutSeconds:extension_settings?.sloth_mb?.moduleSettings?.slothAiTimeoutSeconds,maxResponseTokens:getSlothMaxResponseTokens(extension_settings?.sloth_mb)});
-        return readSlothNpcChanges(raw,{records,source}).map(change=>({
+        let changes;
+        try{changes=readSlothNpcChanges(raw,{records,source});}
+        catch(error){throw Object.assign(new Error('Invalid NPC response.',{cause:error}),{code:'STMB_SLOTH_SIDE_RESPONSE'});}
+        return changes.map(change=>({
             label:change.name,text:change.text,keywords:normalizeSlothSideKeywords(change.keywords.length?change.keywords:(change.uid!==null?destination.original.entries[change.uid]?.key??[]:[])),
             evidence:change.evidence,
             target:change.uid===null?null:destination.original.entries[change.uid],
@@ -1818,7 +1821,7 @@ export async function proposeReviewedSidePrompt(preset, lorebookName, original, 
             } catch { /* The review can accept plain text and user-entered keywords. */ }
         }
         if (!ensureSidePromptTextNotBlank(text,tpl,'reviewedSloth')) {
-            throw new Error('The Side Prompt returned empty content.');
+            throw Object.assign(new Error('The Side Prompt returned empty content.'),{code:'STMB_SLOTH_SIDE_RESPONSE'});
         }
         if (text.trim() === SLOTH_NO_SIDE_DETAILS || (preset.builtin && text.trim() === prior.trim())) return null;
         if(recallMode==='keyword'&&target&&Array.isArray(target.key))keywords=normalizeSlothSideKeywords([...target.key,...keywords]);

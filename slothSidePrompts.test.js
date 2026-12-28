@@ -183,3 +183,17 @@ test('automatic bindings respect owned independent branch scope and foreign book
     assert.equal(getSlothSideDestination(settings,id,ref).book,'Branch notes');
     assert.equal(settings.moduleSettings.slothSideBooks[key],SLOTH_CREATE_SIDE_BOOK);
 });
+
+test('an explicit empty card list excludes stale general links without suppressing the dedicated NPC switch',()=>{
+    const ref={type:'character',avatarUrl:'A.png',fileName:'thread'};
+    const [diary,npc]=getSlothSidePresets({});
+    const keys=[diary,npc].map(p=>JSON.stringify([ref.avatarUrl,p.id]));
+    const moduleSettings={slothSideCharacterLinks:Object.fromEntries(keys.map(k=>[k,true])),
+        slothSideBooks:Object.fromEntries(keys.map((k,i)=>[k,'Book'+i]))};
+    const listed=()=>getRunnableSlothSidePresets({moduleSettings},ref).map(p=>p.id);
+    assert.deepEqual(listed(),[diary.id,npc.id]);
+    moduleSettings.slothSideSlots={[ref.avatarUrl]:[]};
+    assert.deepEqual(listed(),[npc.id]);
+    assert.deepEqual(getStandaloneSlothSidePresets({moduleSettings},ref).map(p=>p.id),[diary.id,npc.id]);
+    assert.equal(moduleSettings.slothSideCharacterLinks[keys[0]],true);
+});

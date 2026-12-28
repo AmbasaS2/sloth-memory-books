@@ -43,9 +43,10 @@ const row=(segments,title='The letter')=>({title,complete:true,reason:'Distinct 
 function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
     failUpload=false,failRead=false,legacyDraft=false,invalidUid=false,cancelRange=false,deletionCheck=null,hideAfter=true,keepRecent=0,
     oneTimeRequest='',selectedRange=null,failModel=false,failResultDialog=false,truncated=false,noComplete=false,
-    failBook='',sideFailure=false,sideEnabled=false,failHide=false,signalController=null,cancelDuringBookRead=false,initial=false,initialEdits=null,allocatorFailure=false,sideDestinationMissing=false,sideTargetFailure=false,summaryReviewResponse=null,missingReviewProfile=false,olderMode="vector",recallModes=null,insertionPositions=null,initialScenes=null,realSide=false,legacySwipeDefaults=false,externalSwipeEdit=false,cancelReview=false,editDuringReview=false,undoEnabled=false,nexusOnly=false}={}) {
+    failBook='',sideFailure=false,failOnce=false,foreignNpc=false,retrySide=false,changeBeforeRetry=null,sideEnabled=false,failHide=false,signalController=null,cancelDuringBookRead=false,initial=false,initialEdits=null,allocatorFailure=false,sideDestinationMissing=false,sideTargetFailure=false,summaryReviewResponse=null,missingReviewProfile=false,olderMode="vector",recallModes=null,insertionPositions=null,initialScenes=null,realSide=false,legacySwipeDefaults=false,externalSwipeEdit=false,cancelReview=false,editDuringReview=false,undoEnabled=false,nexusOnly=false}={}) {
     const ref={type:'character',avatarUrl:'A.png',fileName:'chat-a'};
     const key='chat-a-key';
+    const sideCalls=[];
     const slothDebug=createSlothDebugLog('Memory Books','test');
     const chat=Array.from({length:initial?initialLength:openTail||brokenScene?4:2},(_,id)=>({name:'A',mes:'Original '+id,is_system:false}));
     if(extraHidden)chat.push({name:'A',mes:'Previously hidden message',is_system:true});
@@ -188,6 +189,10 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
                 assert.equal(bookWrites,baselineBookWrites);assert.equal(metadataWrites,baselineMetadataWrites);
                 assert.ok(chat.every((m,i)=>!m.is_system||baselineHidden[i]||extraHidden));
                 reviews.push(clone(result));
+                if(retrySide&&result.retrySides&&reviews.length===1){
+                    changeBeforeRetry?.({books,diskChat});
+                    return 'retry-side';
+                }
                 if(editDuringReview)diskChat[0].mes='Changed during review.';
                 return cancelReview?'cancel':'save';
             }
@@ -207,12 +212,16 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
         compileScene:()=>({messages:chat}),createSceneRequest:(start,end)=>({start,end}),
         sidePromptName:p=>p.name,
         resolveSlothSideBook:async(_ref,_books,selection)=>{
-            if(sideDestinationMissing)throw Error('The selected Side Prompt lorebook no longer exists.');
+            if(sideDestinationMissing)throw Object.assign(Error('The selected Side Prompt lorebook no longer exists.'),{code:'STMB_SLOTH_SIDE_MISSING'});
             const name=selection.book||'NewSide';return {name,original:clone(books[name]??{entries:{}}),isNew:!books[name],autoLink:!books[name]};
         },
+        getSlothSideRunRoles:()=>({standalone:true}),
+        listSlothNpcRecords:()=>{throw Object.assign(Error('Private fixture content'),{code:'STMB_SLOTH_NPC_STORY'});},
         prepareReviewedSidePrompt:(preset)=>{if(sideTargetFailure&&preset.id==='quotes')throw Error('Invalid reviewed target');return {target:null};},
         proposeReviewedSidePrompt:async(preset,name,original)=>{
-            assert.equal(bookWrites,0);if(sideFailure)throw Error('Side model failed');
+            assert.equal(bookWrites,0);sideCalls.push(preset.id);
+            if(sideFailure||(failOnce&&preset.id==='quotes'&&sideCalls.filter(id=>id==='quotes').length===1))
+                throw Object.assign(Error('Side model failed'),{code:'STMB_PROVIDER_REQUEST_FAILED',status:503});
             return {text:'Complete '+preset.name,keywords:[],target:null,stage:(book,content,keys)=>{
                 const staged=clone(book),entry=create(staged);Object.assign(entry,{comment:preset.name,content,key:keys});return staged;
             }};
@@ -223,7 +232,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
         ...(!undoEnabled?{readUndoHistory:async()=>{throw Error('Optional undo storage unavailable');}}:{}),
         readSlothBookCoverage,mergeSlothCoverageRanges,slothReceiptOpenRanges,nextSlothReceiptOpenRanges,getSlothSourceConflict,
         fingerprintSlothChat,fingerprintSlothReviewedRanges,getSlothHideRanges,normalizeSlothVisibleTail,
-        getRunnableSlothSidePresets:()=>sideEnabled?(realSide?[{id:"diary",name:"Diary",text:"Write.",recall:"disabled",destination:{book:"",create:true}},{id:"quotes",name:"Quotes",text:"Quote.",recall:"disabled",destination:{book:"S",create:false}}]:[{id:"diary"}]):[],createWorldInfoEntry:(_name,book)=>allocatorFailure?undefined:Object.assign(create(book),{key:[],keysecondary:[],constant:false,vectorized:false,selective:true,disable:false,position:0,outletName:"",order:100,group:""}),
+        getRunnableSlothSidePresets:()=>sideEnabled?(foreignNpc?[{id:"npc",name:"NPC",destination:{book:"S"}}]:realSide?[{id:"diary",name:"Diary",text:"Write.",recall:"disabled",destination:{book:"",create:true}},{id:"quotes",name:"Quotes",text:"Quote.",recall:"disabled",destination:{book:"S",create:false}}]:[{id:"diary"}]):[],createWorldInfoEntry:(_name,book)=>allocatorFailure?undefined:Object.assign(create(book),{key:[],keysecondary:[],constant:false,vectorized:false,selective:true,disable:false,position:0,outletName:"",order:100,group:""}),
         saveWorldInfo:async(name,book)=>{
             if(failBook===name&&(initial||name!=='N'||book.entries[1]?.content==='The gate was closed.'))throw Error('Synthetic save failure');
             books[name]=clone(book);bookWrites++;
@@ -240,7 +249,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
         markStmbPopup:x=>x,Popup:class{async show(){return 1;}},POPUP_TYPE:{CONFIRM:1},POPUP_RESULT:{AFFIRMATIVE:1},getSlothRecentCollectionResult:()=>true,
     });};
     const session=makeRun();
-    return {slothDebug,bookReads,rangePreviewChecks,preparationEvents,get nameProposals(){return nameProposals;},savedSideBindings,get linked(){return linked;},isBusy:()=>session.isBusy(),chat,books,logs,stats,confirmedRanges,prompts,results,reviews,successes,
+    return {slothDebug,sideCalls,bookReads,rangePreviewChecks,preparationEvents,get nameProposals(){return nameProposals;},savedSideBindings,get linked(){return linked;},isBusy:()=>session.isBusy(),chat,books,logs,stats,confirmedRanges,prompts,results,reviews,successes,
         run:async(options={})=>{const run=makeRun();const result=await run.run(options);recentResult=run.getRecent();return result;},
         undo:()=>session.undo(),get recent(){return recentResult?.result;},
         cancelNextReview(value){cancelReview=value;},
@@ -705,11 +714,69 @@ test('real linked side staging and mixed initial book commit share one save oper
     assert.deepEqual(h.savedSideBindings.map(({id,name})=>({id,name})),[{id:'diary',name:'NewSide'}]);
     assert.equal(h.linked,true);assert.equal(h.fileWrites,0);
 });
-test('real side draft failure leaves all books unchanged, including first setup',async()=>{
-    const h=harness({initial:true,sideEnabled:true,realSide:true,sideFailure:true});
+test('all linked notes fail independently and only reviewed initial memories are committed',async()=>{
+    const h=harness({initial:true,sideEnabled:true,realSide:true,sideFailure:true,undoEnabled:true});
+    const original=clone(h.books.S);
     const result=await h.run({presentResult:true});
-    assert.equal(result.saved,false);assert.equal(h.bookWrites,0);
-    assert.equal(h.books.N,undefined);assert.equal(h.books.M,undefined);
+    assert.equal(result.saved,true);assert.equal(result.partial,true);assert.equal(result.sideFailed,2);
+    assert.equal(h.reviews[0].retrySides,true);assert.equal(h.results[0].status,'partial');
+    assert.deepEqual(h.books.S,original);assert.equal(h.books.NewSide,undefined);
+    assert.ok(Object.keys(h.books.M.entries).length);assert.ok(Object.keys(h.books.N.entries).length);
+    assert.ok(h.markers.slothCollection);assert.equal(h.journal.books.length,2);
+    assert.deepEqual(h.successes,[]);
+    const cancelled=harness({initial:true,sideEnabled:true,realSide:true,sideFailure:true,cancelReview:true});
+    assert.equal((await cancelled.run({presentResult:true})).saved,false);
+    assert.equal(cancelled.bookWrites,0);assert.equal(cancelled.books.N,undefined);assert.equal(cancelled.books.M,undefined);
+});
+test('a foreign NPC book or missing destination stays untouched during first collection',async()=>{
+    for(const extra of [{foreignNpc:true},{sideDestinationMissing:true}]){
+        const h=harness({initial:true,realSide:true,sideEnabled:true,...extra});
+        const old=clone(h.books.S);
+        const result=await h.run({presentResult:true});
+        assert.equal(result.partial,true);assert.equal(result.receiptVerified,true);
+        assert.equal(h.calls,1);assert.deepEqual(h.sideCalls,[]);
+        assert.deepEqual(h.books.S,old);
+        const record=h.slothDebug.get().find(e=>e.type==='collection.side.failed');
+        assert.equal(record.data.errorCode,extra.foreignNpc?'STMB_SLOTH_NPC_STORY':'STMB_SLOTH_SIDE_MISSING');
+        assert.equal(h.slothDebug.get().findIndex(e=>e.type==='collection.side.failed')<
+            h.slothDebug.get().findIndex(e=>e.type==='collection.save.start'),true);
+        assert.equal(h.reviews[0].retrySides,false);
+        assert.doesNotMatch(h.slothDebug.dump(),/Private fixture content|Original 0|A\.png|chat-a/);
+    }
+});
+test('saving a subset records only approved books, preserves Hide and can be undone',async()=>{
+    const h=harness({initial:true,realSide:true,sideEnabled:true,failOnce:true,undoEnabled:true});
+    const original=clone(h.books.S);
+    const result=await h.run({presentResult:true});
+    assert.equal(result.partial,true);assert.equal(result.receiptVerified,true);
+    assert.equal(result.sideFailed,1);assert.equal(result.sidePromptsSaved,1);
+    assert.deepEqual(h.books.S,original);assert.equal(h.journal.books.length,3);
+    assert.ok(h.chat.some(m=>m.is_system));assert.equal(h.journal.phase,'ready');
+    assert.equal((await h.undo()).saved,true);
+    assert.ok(h.chat.every(m=>!m.is_system));assert.deepEqual(h.books.S,original);
+    assert.equal(h.calls,1);
+});
+test('retry runs only the failed note, commits each draft once and shares one undo journal',async()=>{
+    const h=harness({initial:true,realSide:true,sideEnabled:true,failOnce:true,retrySide:true,undoEnabled:true});
+    const result=await h.run({presentResult:true});
+    assert.equal(result.saved,true,JSON.stringify(h.results));
+    assert.equal(h.calls,1);assert.deepEqual(h.sideCalls,['diary','quotes','quotes']);
+    assert.equal(result.sidePromptsSaved,2);assert.equal(h.journal.books.length,4);
+    assert.equal(Object.keys(h.books.S.entries).length,1);
+    assert.equal(Object.keys(h.books.NewSide.entries).length,1);
+    assert.equal(h.reviews[1].sideMessage,'');
+    assert.equal((await h.undo()).saved,true);
+    for(const name of ['N','M','NewSide','S'])assert.deepEqual(h.books[name].entries,{});
+    assert.equal(h.calls,1);
+});
+test('retry refuses changed source or destination before sending and never writes stale drafts',async()=>{
+    for(const changeBeforeRetry of [({diskChat})=>diskChat[0].mes='Edited',({books})=>books.S.entries[7]={uid:7,content:'Independent edit'}]){
+        const h=harness({initial:true,realSide:true,sideEnabled:true,failOnce:true,retrySide:true,changeBeforeRetry});
+        const result=await h.run({presentResult:true});
+        assert.equal(result.saved,false);assert.equal(h.calls,1);assert.equal(h.bookWrites,0);
+        assert.deepEqual(h.sideCalls,['diary','quotes']);assert.equal(h.metadataWrites,0);
+        assert.equal(h.results.at(-1).canRetry,false);
+    }
 });
 
 test('the complete reader rejects additional incomplete objects and does not salvage a paid partial response',()=>{
@@ -792,8 +859,11 @@ test('Nexus-only collection records an inverse and restores its original content
 test('all known Side Prompt targets are checked before the collection or any Side Prompt request',async()=>{
     const h=harness({sideEnabled:true,realSide:true,sideTargetFailure:true});
     const result=await h.run({presentResult:true});
-    assert.equal(result.saved,false);assert.equal(h.calls,0);assert.equal(h.bookWrites,0);
-    assert.match(h.results[0].message,/Invalid reviewed target/);
+    assert.equal(result.partial,true);assert.equal(h.calls,1);
+    assert.deepEqual(h.sideCalls,['diary']);assert.equal(h.books.NewSide.entries[0].content,'Complete Diary');
+    assert.deepEqual(h.books.S.entries,{});assert.equal(h.reviews[0].retrySides,false);
+    assert.match(h.results[0].message,/Check the Side Prompt link/);
+    assert.ok(h.slothDebug.get().find(e=>e.type==='collection.side.failed'&&e.data.step==='target'));
 });
 test('a later compensated collection failure keeps the last successful undo journal',async()=>{
     const h=harness({openTail:true,undoEnabled:true}),original=clone(h.books);
@@ -950,7 +1020,7 @@ test('initial range with a tail distinguishes request, response and staging fail
     const options={initial:true,initialLength:47,selectedRange:[0,45],initialScenes:[row([0,45])]};
     const collect={interactiveRange:true,presentResult:true};
     for(const [extra,phase,code] of [
-        [{failModel:true},'request',undefined],
+        [{failModel:true},'request','STMB_PROVIDER_REQUEST_FAILED'],
         [{truncated:true},'response','STMB_SLOTH_MALFORMED_JSON'],
         [{initialScenes:[row([0,48])]},'response','STMB_SLOTH_SOURCE_RANGE'],
         [{initialScenes:[{segments:[0,45],complete:true}]},'response','STMB_SLOTH_SCENE_BODY'],
@@ -967,7 +1037,7 @@ test('initial range with a tail distinguishes request, response and staging fail
         else {
             // Host allocation is not a malformed model response.
             assert.equal(f.responseValidated,extra.allocatorFailure?undefined:false);
-            assert.equal(f.finishReason,'stop');
+            assert.equal(f.finishReason,extra.allocatorFailure?undefined:'stop');
         }
         assert.equal(f.saveStarted,false);assert.equal(f.saveCompleted,false);
         assert.equal(run.partialSource,true);assert.equal(run.stagedBatches,undefined);

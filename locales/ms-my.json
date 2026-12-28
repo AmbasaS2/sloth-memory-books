@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "Buku NPC tidak sepadan dengan cerita ini. Semak pautan Nexus dan Memory. Buku asal tidak diubah.",
+    "sloth_mb_SideBookMissing": "Destinasi tidak ditemui. Semak buku yang dipautkan.",
+    "sloth_mb_SideLinkConflict": "Semak pautan gesaan sampingan dan entri sasaran.",
+    "sloth_mb_SideRequestFailed": "Permintaan gesaan sampingan gagal.",
+    "sloth_mb_SideInvalidResponse": "Respons tidak lengkap atau tidak sah.",
+    "sloth_mb_SideProcessingFailed": "Hasil gesaan sampingan tidak dapat disediakan.",
+    "sloth_mb_SideRetryChanged": "Sasaran atau tetapan berubah. Tiada yang disimpan. Semak pautan dan teks asal.",
+    "sloth_mb_SideHeld": "Tidak disimpan",
+    "sloth_mb_SideRetryOnly": "Cuba semula yang gagal",
     "sloth_mb_NexusHoldTitle": "Cadangan Nexus tertangguh",
     "sloth_mb_NexusHoldHint": "Semak cadangan Nexus yang ditangguhkan dalam Memory Books.",
     "sloth_mb_NexusHoldTarget": "Sasaran tiada atau tidak jelas.",

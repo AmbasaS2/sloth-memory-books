@@ -303,6 +303,7 @@ export async function showSlothCollectionResult(result, { review = false, signal
     const { status, message, scenes = [], reused = 0, nexusChanges = [], heldNexus = [], savedRanges = [],
         remainingRanges = [], remainingInRange = 0, remainingCount = remainingInRange, unclassifiedRanges = [], openRanges = [], hiddenMessages, hiddenRanges = [], hideAfter, elapsed,
         skippedScenes = 0, skippedNexusEdits = 0, undoId = '', canRetry = false, sideCount = 0 } = result;
+    const {sideMessage,retrySides,noWrites}=result;
     const title = review ? label('ReviewTitle', 'Review collected memories') : label('Result', 'Collection result');
     const statusText = review ? label('ReviewPending', 'Ready to save') : ({
         saved: label('SavedToBooks', 'Saved to lorebooks'),
@@ -346,6 +347,7 @@ export async function showSlothCollectionResult(result, { review = false, signal
         heading(title, 'book') + '<div class="sloth_mb-collection-result-state" data-status="' + html(status) + '"><strong>' +
         icon(review ? 'circle-info' : ['saved', 'recovered'].includes(status) ? 'circle-check' : ['empty', 'cancelled'].includes(status) ? 'circle-info' : 'triangle-exclamation') +
         html(statusText) + '</strong>' + (message ? '<p>' + html(message) + '</p>' : '') + '</div>') +
+        (review && sideMessage ? '<p data-side-warning>' + html(tr('SideHeld', 'Not saved')+' · '+sideMessage) + '</p>' : '') +
         (review || complete || status === 'empty' ? '<div class="sloth_mb-collection-metrics">' +
             metric(label('Scenes', 'New Scenes'), scenes.length) + metric(label('NexusChanges', 'Nexus changes'), nexusChanges.length) +
             metric(label('RemainingMetric', 'Uncollected messages'), remainingCount) + '</div>' : '') +
@@ -375,11 +377,12 @@ export async function showSlothCollectionResult(result, { review = false, signal
         (undoId ? '<button type="button" class="menu_button" data-sloth_mb-run-result="3">' +
             icon('rotate-left') + '<span>' + html(label('Undo', 'Undo this collection')) + '</span></button>' : '') + '</div>');
     const popup = markStmbPopup(new Popup(root, review ? POPUP_TYPE.CONFIRM : POPUP_TYPE.TEXT, '', {
-        wide: false, allowVerticalScrolling: true, okButton: review ? tr('Save', 'Save') : tr('Confirm', 'OK'),
+        wide: false, allowVerticalScrolling: true, okButton: review&&!noWrites ? tr('Save', 'Save') : tr('Confirm', 'OK'),
         ...(review ? {
             cancelButton:tr('Cancel','Cancel'),
         } : {}),
-        customButtons: !review && canRetry ? [{text: label('Retry', 'Retry the same request'), result: 5}] : [],
+        customButtons: review && retrySides ? [{text:tr('SideRetryOnly','Retry failed notes'), result: 6}] :
+            !review && canRetry ? [{text: label('Retry', 'Retry the same request'), result: 5}] : [],
     }));
     popup.dlg.classList.add('sloth_mb-mini-collection-popup', 'sloth_mb-collection-result-popup');
     if (review) {
@@ -394,5 +397,6 @@ export async function showSlothCollectionResult(result, { review = false, signal
         button.addEventListener('click', () => void popup.complete(Number(button.dataset.sloth_mbRunResult)));
     }
     const answer = await show(popup);
+    if(review&&retrySides&&answer===6)return 'retry-side';
     return review ? answer === POPUP_RESULT.AFFIRMATIVE ? 'save' : 'cancel' : ({2: 'stats', 3: 'undo', 5: 'retry'})[answer];
 }

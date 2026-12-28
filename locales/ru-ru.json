@@ -1,4 +1,13 @@
 {
+    "sloth_mb_SideStoryConflict": "Книга NPC не соответствует этой истории. Проверьте связь с Nexus и Memory. Исходная книга не изменится.",
+    "sloth_mb_SideBookMissing": "Место сохранения не найдено. Проверьте привязанную книгу.",
+    "sloth_mb_SideLinkConflict": "Проверьте привязку дополнительного промпта и целевую запись.",
+    "sloth_mb_SideRequestFailed": "Ошибка запроса дополнительного промпта.",
+    "sloth_mb_SideInvalidResponse": "Ответ неполный или неверного формата.",
+    "sloth_mb_SideProcessingFailed": "Не удалось подготовить результат дополнительного промпта.",
+    "sloth_mb_SideRetryChanged": "Цель или настройки изменились. Ничего не сохранено. Проверьте привязку и исходный текст.",
+    "sloth_mb_SideHeld": "Не сохранено",
+    "sloth_mb_SideRetryOnly": "Повторить неудачные",
     "sloth_mb_NexusHoldTitle": "Отложенные предложения Nexus",
     "sloth_mb_NexusHoldHint": "Проверьте отложенные предложения Nexus в Memory Books.",
     "sloth_mb_NexusHoldTarget": "Цель не найдена или неоднозначна.",
