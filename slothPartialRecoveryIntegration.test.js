@@ -1,3 +1,4 @@
+import {ignoresSlothBookCoverage,isVerifiedEmptySlothMemory} from './slothCollectionReset.js';
 import {sourceView,sourceState,recoverJournal,linkSources} from './slothSources.js';
 import { renderPromptBlocks } from './promptBlockOrder.js';
 import {createCollectionPreviewCache} from './collectionCompanions.js';
@@ -230,7 +231,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
         ensureSlothSideBookLink:async(_ref,_name,verify)=>verify(),sameSlothBranchSideOwner:()=>false,
         persistSlothSavedSideBindings:async(_ref,candidates)=>{savedSideBindings.push(...clone(candidates));},
         ...(!undoEnabled?{readUndoHistory:async()=>{throw Error('Optional undo storage unavailable');}}:{}),
-        readSlothBookCoverage,mergeSlothCoverageRanges,slothReceiptOpenRanges,nextSlothReceiptOpenRanges,getSlothSourceConflict,
+        ignoresSlothBookCoverage,isVerifiedEmptySlothMemory,readSlothBookCoverage,mergeSlothCoverageRanges,slothReceiptOpenRanges,nextSlothReceiptOpenRanges,getSlothSourceConflict,
         fingerprintSlothChat,fingerprintSlothReviewedRanges,getSlothHideRanges,normalizeSlothVisibleTail,
         getRunnableSlothSidePresets:()=>sideEnabled?(foreignNpc?[{id:"npc",name:"NPC",destination:{book:"S"}}]:realSide?[{id:"diary",name:"Diary",text:"Write.",recall:"disabled",destination:{book:"",create:true}},{id:"quotes",name:"Quotes",text:"Quote.",recall:"disabled",destination:{book:"S",create:false}}]:[{id:"diary"}]):[],createWorldInfoEntry:(_name,book)=>allocatorFailure?undefined:Object.assign(create(book),{key:[],keysecondary:[],constant:false,vectorized:false,selective:true,disable:false,position:0,outletName:"",order:100,group:""}),
         saveWorldInfo:async(name,book)=>{

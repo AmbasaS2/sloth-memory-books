@@ -93,6 +93,7 @@ function actionFixture(){
             presentResult:options.presentResult});return results.shift()??{saved:true,rangeCompleted:true};},
         getNexusRoleResolutionForChatRef:role=>({state:'ready',name:role}),fingerprintSlothReviewedRanges:(_chat,ranges)=>JSON.stringify(ranges),
         setSlothCollectionBoundary:async value=>calls.push({start:value}),refreshSlothRoleControls:async()=>{},
+        slothBoundaryResolver:{invalidate(){}},refreshMemoryBoundaryDivider:()=>{},
         toastr:{...toast,error:v=>notices.push(v),success:v=>notices.push(v)},translate:s=>s,formatSlothException:e=>e?.message||String(e),__st_t_tag:tag};
     const run=vm.runInNewContext(slice('async function runSlothMiniAction','function ensureSlothMiniMenu')+'\nrunSlothMiniAction',env);
     return {run,calls,results,notices,env,popupCount:()=>popupCount};
@@ -101,7 +102,7 @@ test('menu and canonical explicit range share one collection entry; no extra pop
     const f=actionFixture();await f.run('partial');await f.run('partial','20-25',{direct:true});
     assert.deepEqual(clean(f.calls),[{interactiveRange:true,presentResult:true},{range:[20,25]}]);assert.equal(f.popupCount(),0);
     await f.run('boundary-set','100',{direct:true});await f.run('boundary-clear','',{direct:true});
-    assert.deepEqual(clean(f.calls.slice(-2)),[{start:100},{start:null}]);assert.equal(f.popupCount(),0);
+    assert.deepEqual(clean(f.calls.slice(-2)),[{start:100},{start:null}]);assert.equal(f.popupCount(),0);assert.deepEqual(f.notices,[]);
     const before=f.calls.length;await f.run('partial','25-20',{direct:true});assert.equal(f.calls.length,before);
 });
 test('catch-up advances over verified/no-source chunks but stops before paying for a later chunk after a partial save',async()=>{

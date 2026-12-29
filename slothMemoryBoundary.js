@@ -3,6 +3,7 @@
 
 import { isCompletedSceneEntry } from './nexusSceneRotation.js';
 import { slothBookSourceEntries } from './slothWorkshopCoverage.js';
+import { ignoresSlothBookCoverage } from './slothCollectionReset.js';
 import { getSlothSourceConflict } from './slothSourceIntegrity.js';
 
 const EMPTY_RANGES=Object.freeze([]);
@@ -128,7 +129,7 @@ export function createSlothBoundaryResolver(fingerprint){
                 return null;
             }
             let bookRanges=EMPTY_RANGES;
-            if(memoryBook&&chatIds.length){
+            if(memoryBook&&chatIds.length&&!ignoresSlothBookCoverage(markers,chatKey,roles)){
                 const identity=JSON.stringify([chatKey,roles.memory,chatIds]);
                 if(bookCache?.book!==memoryBook||bookCache.identity!==identity){
                     bookCache={book:memoryBook,identity,name:roles.memory,ranges:readSlothBookCoverage(memoryBook,chatIds)};

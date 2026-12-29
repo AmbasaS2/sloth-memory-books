@@ -1,3 +1,4 @@
+import {ignoresSlothBookCoverage} from './slothCollectionReset.js';
 import {sourceView,sourceState,invalidateSourceView,linkSources} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ function fixture(){
     const journal=readySlothUndoJournal(createSlothUndoJournal({id:'save',chatKey,roles,states,chat,
         sourceIds:chat.map((_,i)=>i),markers:{},chatIds:['story']},sha256),receipt,sha256);
     const markers={slothCollection:receipt,slothManualBoundary:{start:2}};
-    const env={sourceView,linkSources,getSlothSourceState:()=>({view:sourceView(chat),markers:markers,owner:null}),chat,sha256,getStmbChatKey:()=>chatKey,getSceneMarkers:()=>markers,
+    const env={ignoresSlothBookCoverage,sourceView,linkSources,getSlothSourceState:()=>({view:sourceView(chat),markers:markers,owner:null}),chat,sha256,getStmbChatKey:()=>chatKey,getSceneMarkers:()=>markers,
         getSlothSourceConflict,readUndoHistory:async()=>({journal}),stringify:JSON.stringify,
         slothWriteConflict:()=>Error('conflict'),invalidateSlothAutomaticProgress(){},
         patchVerifiedSlothMetadata:async(_,fn)=>Object.assign(markers,fn(markers)),

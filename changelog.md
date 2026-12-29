@@ -9,6 +9,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ## 9.5.0-ambasa.112
 
+- Clearing the collection start resets the current chat’s collection history, making visible messages eligible again from message 0 without deleting stored memories. An authoritatively verified empty Memory book also resets stale collection history.
+- 수집 시작점 해제 시 현재 채팅의 수집 이력을 초기화해 0번부터 보이는 메시지를 다시 수집할 수 있습니다. 저장된 기억은 삭제하지 않습니다. Memory 로어북이 실제로 비어 있는 경우에도 이전 수집 이력을 초기화합니다.
+
 - Review valid memories even if a linked Side Prompt or NPC book cannot be used. Retry failed requests before saving without regenerating accepted drafts.
 - 사이드 프롬프트나 NPC 기록장에 문제가 생겨도 정상 기억을 검토할 수 있습니다. 저장 전에 실패한 요청만 다시 실행할 수 있습니다.
 

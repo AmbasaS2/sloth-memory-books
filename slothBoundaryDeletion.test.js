@@ -1,3 +1,4 @@
+import {ignoresSlothBookCoverage, isVerifiedEmptySlothMemory, hasSlothCollectionHistory, planSlothCollectionRestart} from './slothCollectionReset.js';
 import {sourceView,sourceState,invalidateSourceView,linkSources} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,17 +24,17 @@ function fixture(){
         markers:{slothSourceConflict:{version:1,chatKey,books:roles,reason:'delete',from:0},
             slothAutomatic:{through:6},slothCollection:{chatKey,books:roles,savedRanges:[[0,6]]}}};
     const noop=()=>{},json=JSON.stringify;
-    const env={sourceView,linkSources,getSlothSourceState:()=>({view:sourceView(chat),markers:state.markers,owner:null}),structuredClone,chat,collectorBusy:false,extension_settings:{sloth_mb:{}},
+    const env={ignoresSlothBookCoverage,isVerifiedEmptySlothMemory,hasSlothCollectionHistory,planSlothCollectionRestart,sourceView,linkSources,getSlothSourceState:()=>({view:sourceView(chat),markers:state.markers,owner:null}),structuredClone,chat,collectorBusy:false,extension_settings:{sloth_mb:{}},
         isSlothRoleSyncPending:()=>false,getStmbChatKey:r=>r?.fileName??state.key,getSceneMarkers:()=>state.markers,
-        getMemoryBooksMode:()=>'sloth',hasLocalSlothUndoPending:()=>false,waitForProgressChatSave:noop,
+        getNexusRoleResolutionForChatRef:role=>({state:'ready',name:roles[role]}),getSlothRecentCollectionResult:()=>false,getMemoryBooksMode:()=>'sloth',hasLocalSlothUndoPending:()=>false,waitForProgressChatSave:noop,
         readStoredSlothChat:async()=>[{chat_metadata:{sloth_mb:state.markers}}],
-        patchVerifiedSlothMetadata:async(_,fn)=>{state.markers=structuredClone(fn(structuredClone(state.markers)));},
+        patchVerifiedSlothMetadata:async(_,fn)=>{state.markers=structuredClone(fn(structuredClone(state.markers)));return state.markers;},
         fingerprintSlothReviewedRanges:(c,rs)=>json(rs.map(([id])=>c[id]?.mes)),sha256:hash,
         getSlothSourceConflict,stageSlothSourceRepair,repairSlothSourceMarkers,verifiedSlothDeletionRebase,
         readSlothBookCoverage,mergeSlothCoverageRanges,getSlothLegacyCoverage:()=>null,
         normalizeSlothWriteMarkers:x=>x,canonicalSlothWriteSnapshot:json,stringify:json,
         assertSlothBookRoles:noop,assertSideRenameReady:noop,assertReviewedCache:noop,
-        readCurrentSlothChatForWrite:noop,loadServerWorld:async()=>structuredClone(state.book),
+        readCurrentSlothChatForWrite:async()=>[{chat_metadata:{sloth_mb:state.markers}}],loadServerWorld:async()=>structuredClone(state.book),
         assertSlothLegacyCoverage:noop,slothWriteConflict:()=>Error('conflict'),t:x=>x,
         reloadEditor:noop,invalidateSlothAutomaticProgress:noop,
         commitSlothNexusMigration:async({staged},{verifyOrigin})=>{
@@ -79,10 +80,8 @@ test('intact verified scene shifts to 0-2 and does not get collected twice',asyn
     assert.deepEqual(ids(),[3,4,5,6,7,8]);
     assert.deepEqual(state.book.entries[1].STMB_collectedRanges,[[0,2]]);
 });
-test('clear, edit, unchanged chat and write failure cannot discard valid coverage',async()=>{
+test('edit, unchanged chat and write failure cannot discard valid coverage without explicit reset',async()=>{
     const {state,save,ids}=fixture();
-    await save(null);
-    assert.ok(state.markers.slothSourceConflict);
     state.markers.slothSourceConflict.reason='edit';
     await assert.rejects(save(3),{code:'STMB_SLOTH_SOURCE_CONFLICT'});
     assert.equal(state.writes,0);
@@ -121,4 +120,44 @@ test('uncertain anchor keeps original ranges and visibility evidence when a manu
     assert.equal(state.markers.slothManualBoundary.start,7);
     assert.equal(state.markers.slothSourceConflict.reason,'verify');
     assert.equal(state.writes,0);
+});
+
+test('explicit restart clears collected coverage even without a manual boundary, preserving the books',async()=>{
+    const {state,save,ids,chat}=fixture();
+    const original=structuredClone(state.book);
+    delete state.markers.slothSourceConflict;
+    assert.deepEqual(ids(),[7,8]);
+    await save(null);
+    assert.deepEqual(ids(),chat.map((_,id)=>id));
+    assert.equal(state.markers.slothCollection,undefined);
+    assert.equal(state.markers.slothAutomatic,undefined);
+    assert.deepEqual(state.book,original);
+    assert.equal(state.writes,0);
+});
+
+test('empty Memory is reconciled against server contents, but a nonempty book or failed read cannot reset',async()=>{
+    const f=fixture();
+    f.env.getCurrentStmbChatRef=()=>f.ref;
+    const saved=structuredClone(f.state.markers);
+    assert.equal(await f.env.reconcileEmptySlothMemory('M'),false);
+    assert.deepEqual(f.state.markers,saved);
+    f.env.loadServerWorld=async()=>{throw Error('unavailable');};
+    await assert.rejects(f.env.reconcileEmptySlothMemory('M'),/unavailable/);
+    assert.deepEqual(f.state.markers,saved);
+    f.state.book={entries:{},extensions:{stmbWorkshopCoverage:{version:1,records:[]}}};
+    f.env.loadServerWorld=async()=>structuredClone(f.state.book);
+    assert.equal(await f.env.reconcileEmptySlothMemory('M'),true);
+    assert.deepEqual(f.ids(),f.chat.map((_,id)=>id));
+    assert.equal(f.state.markers.slothCollection,undefined);
+    assert.equal(f.state.markers.slothSourceConflict,undefined);
+    assert.equal(await f.env.reconcileEmptySlothMemory('M'),false);
+    assert.equal(f.state.writes,0);
+});
+
+test('empty-Memory reset aborts if the chat changes during the server read',async()=>{
+    const f=fixture();f.env.getCurrentStmbChatRef=()=>f.ref;
+    const before=structuredClone(f.state.markers);
+    f.env.loadServerWorld=async()=>{f.state.key='another-chat';return {entries:{}};};
+    await assert.rejects(f.env.reconcileEmptySlothMemory('M'),/conflict/);
+    assert.deepEqual(f.state.markers,before);
 });

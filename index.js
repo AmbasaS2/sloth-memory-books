@@ -216,7 +216,7 @@ import {
 } from './nexusChatRoleOverrides.js';
 import { canStartNexusSetup, getSlothCompanion, createSlothCompanion, runNexusCollector, runNexusSceneMerge, runNexusSceneSplit,
   runNexusSidePromptFollowup, runSlothKeywords, runSlothSceneCompression, queueSlothSideRename, retrySlothSideRenames, applySlothNexusRecallSettings, reviewSlothLegacyCoverage, showSlothNexusHealth, reviewHeldNexus, runSlothNexusHealthReview, runSlothRetcon, runSlothRetconRestore, runSlothWorkshopArchiveCleanup,
-  beginSlothLorebookDeletion, clearSlothLorebookDeletionIntents, reconcileSlothDeletedBooks, hasSlothDeletionWork,
+  beginSlothLorebookDeletion, clearSlothLorebookDeletionIntents, reconcileSlothDeletedBooks, hasSlothDeletionWork, reconcileEmptySlothMemory,
   beginSlothLorebookRename, observeSlothLorebookSave, finishSlothLorebookRename, finishPendingSlothLorebookRenames, hasPendingSlothLorebookRenames,
   hasPendingSlothSideRename, SLOTH_RENAME_RETRIED_EVENT,
   getSlothAutomaticProgress, invalidateSlothAutomaticProgress, isSlothOperationBusy, discardLegacySlothResponse, previewSlothLegacyReceipt, getSlothSourceState, getSlothCollectionBoundary, setSlothCollectionBoundary, runSlothUndoLatest, runSlothTrackers, prepareSlothBranch, migrateSlothNpcBook, bindExistingSlothNpcBook, resetSlothTrackerCheckpoint,
@@ -230,6 +230,7 @@ import { getSlothTrackerInterval, normalizeSlothTrackerInterval } from './slothS
 import { showSlothCollectionStats } from './slothCollectionStatsDialog.js';
 import { DEFAULT_SLOTH_VISIBLE_TAIL, normalizeSlothVisibleTail, getNexusRecallModes, getSlothInsertionPositions, fingerprintSlothReviewedRanges } from './nexusCollectionPolicy.js';
 import { invalidateSourceView } from "./slothSources.js";
+import { ignoresSlothBookCoverage, isVerifiedEmptySlothMemory } from './slothCollectionReset.js';
 import { slothConflictRanges, createSlothBoundaryResolver, countSlothUncollectedMessages, summarizeSlothUncollectedMessages } from './slothMemoryBoundary.js';
 import { getSlothSourceConflict, inspectSlothSourceMutation, makeSlothDeletionRebase } from './slothSourceIntegrity.js';
 import { SLOTH_AUTOMATIC_DEFAULTS, getSlothAutomaticSettings } from './slothAutomaticCollection.js';
@@ -1085,7 +1086,7 @@ function getSlothCoverageContext(nexus, memory){
     const cache=worldInfoHost.worldInfoCache;
     const memoryBook=cache instanceof Map?Map.prototype.get.call(cache,memory.name):cache?.get(memory.name);
     return {chat:view.chat,view,chatKey,roles:{nexus:nexus.name,memory:memory.name},markers,
-      memoryBook,chatIds:owner||markers?.slothCollection?.links?[]:[ref.fileName,ref.chatId]};
+      memoryBook,chatIds:owner||markers?.slothCollection?.links||ignoresSlothBookCoverage(markers,chatKey,{nexus:nexus.name,memory:memory.name})?[]:[ref.fileName,ref.chatId]};
 }
 function getMemoryBoundaryTarget(startAt = 0) {
   if (!isOriginalMemoryBooksChat()) {
@@ -1876,6 +1877,8 @@ async function handleChatChanged(chatId) {
   slothReminderController?.dismiss();
   progressChatLoaded();
   if(hasSlothDeletionWork())await refreshSlothDeletionState();
+  if (getStmbChatKey() !== originChatKey) return;
+  if(!isOriginalMemoryBooksChat())await reconcileEmptySlothMemory().catch(error=>console.warn('Sloth Memory reset check failed:',error));
   if (getStmbChatKey() !== originChatKey) return;
   if(isOriginalMemoryBooksChat())await getBranchLorebookController().handleChatChanged(chatId);
   else {
@@ -13273,7 +13276,7 @@ const SLOTH_MINI_LABELS={
   'partial-hint':['Choose message numbers or a marked scene','sloth_mb_SlothMiniPartialHint'],
   'side-hint':['Run only the selected prompts','sloth_mb_SlothMiniSideHint'],
   'boundary-set-hint':['Exclude earlier messages from collection','sloth_mb_SlothMiniStartHint'],
-  'boundary-clear-hint':['Reset only the manual start','sloth_mb_SlothMiniClearHint'],
+  'boundary-clear-hint':['Reset collection history and start again','sloth_mb_SlothMiniClearHint'],
   uncollected:['{{count}} uncollected','sloth_mb_SlothMiniUncollected'],
   start:['Collection start: #{{start}}','sloth_mb_SlothMiniBoundary'],
   stale:['The collection start changed. Set or clear it again.','sloth_mb_SlothMiniBoundaryStale'],
@@ -13372,7 +13375,7 @@ async function showSlothMiniInput({action,ref,signal,raw=''}) {
   const isClear=action==='boundary-clear';
   const key=getStmbChatKey(ref);
   const prior=getSlothCollectionBoundary(ref);
-  const prompt=isClear?translate('Clear only the manually set start? Saved memories and collection records stay unchanged.','sloth_mb_SlothMiniClearHelp'):
+  const prompt=isClear?translate('Reset collection history and start again from message 0? Stored memories remain; collecting again may create duplicates. Hidden messages remain hidden.','sloth_mb_SlothMiniClearHelp'):
     translate('Choose the first message to collect. Earlier messages are not marked as collected or hidden.','sloth_mb_SlothMiniSetHelp');
   const root=document.createElement('div');root.className='sloth_mb-sloth-review sloth_mb-mini-input';
   const title=document.createElement('h3');title.textContent=slothMiniLabel(action);root.append(title);
@@ -13480,7 +13483,10 @@ async function runSlothMiniAction(action,raw='',{direct=false,presetIds=null,onB
         controls.onSaveStart();
         const result=await setSlothCollectionBoundary(clear?null:choice.value,ref);
         if(result?.needsReview)toastr.info(translate('Start saved. Review source ranges in Memory Workshop before collecting.','sloth_mb_CountReviewSaved'),'STMemoryBooks');
+        slothBoundaryResolver.invalidate();
+        refreshMemoryBoundaryDivider();
         await refreshSlothRoleControls();
+        slothMiniMenu?.refreshSummary?.();
       }
     }
   }catch(error){
@@ -13756,7 +13762,7 @@ function syncSlothHomeStatus(panel,{settings,ref,nexus,memory,automatic,automati
   const openChat = ref?.type === 'character' && !!ref.fileName;
   const setup = openChat && !context && canStartNexusSetup(ref,settings);
   const boundary = openChat ? getSlothCollectionBoundary(ref) : null;
-  setState(panel.querySelector('#sloth_mb-sloth-advanced-clear-boundary'),'hidden',!boundary);
+  setState(panel.querySelector('#sloth_mb-sloth-advanced-clear-boundary'),'hidden',!openChat);
   const conflict = getSlothSourceConflict(markers,key);
   const undoPending = hasLocalSlothUndoPending(markers,ref);
   const invalidBoundary = boundary && !boundary.valid;
@@ -17007,6 +17013,7 @@ function setupEventListeners() {
     updateMemoryTierMacroCache(name, data);
     if(!isOriginalMemoryBooksChat()&&getCurrentNexusRoleResolution('memory').name===name){
       slothBoundaryResolver.invalidateBook(name);
+      if(isVerifiedEmptySlothMemory(data))void reconcileEmptySlothMemory(name).then(changed=>changed&&refreshSlothDeletionControls()).catch(error=>console.warn('Sloth Memory reset check failed:',error));
       refreshMemoryBoundaryDivider();
       slothWorkshopSceneCounts = new WeakMap();
       if(currentPopupInstance?.dlg?.open)syncSlothAutomaticStatus();

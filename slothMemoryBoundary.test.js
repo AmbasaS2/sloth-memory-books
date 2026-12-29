@@ -1,3 +1,4 @@
+import {ignoresSlothBookCoverage} from './slothCollectionReset.js';
 import {sourceView} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +60,7 @@ test('shared divider and jump target use the same mode-aware reader; unchanged D
         assert.equal(adjacent,dividers()[0]);assert.equal(adjacent.parentElement,container);
         assert.ok(messages.every(m=>m.children.length===0));
     };
-    const env={chat,getSlothSourceState:()=>({view:sourceView(chat),markers}),createSlothBoundaryResolver,fingerprintSlothReviewedRanges:()=>'',isOriginalMemoryBooksChat:()=>mode==='original',getSceneMarkers:()=>markers,getCurrentStmbChatRef:()=>({}),getStmbChatKey:()=>chatKey,
+    const env={ignoresSlothBookCoverage,chat,getSlothSourceState:()=>({view:sourceView(chat),markers}),createSlothBoundaryResolver,fingerprintSlothReviewedRanges:()=>'',isOriginalMemoryBooksChat:()=>mode==='original',getSceneMarkers:()=>markers,getCurrentStmbChatRef:()=>({}),getStmbChatKey:()=>chatKey,
         worldInfoHost:{worldInfoCache:new Map()},extension_settings:{sloth_mb:{}},getNexusRoleResolutionForChatRef:role=>({state:'ready',name:roles[role]}),getHighestMemoryProcessed:()=>10,isMemoryBoundaryDividerEnabled:()=>enabled,
         document:{querySelector(q){queries++;return messages[Number(q.match(/mesid="(\d+)"/)[1])];},createElement(){return node('divider');}},
         translate:s=>s,showNoMemoryBoundaryToast(){throw Error('unexpected toast');},toastr:{info(){}},tr:()=>''};
@@ -130,7 +131,7 @@ test('actual Sloth context reuses read-only host cache across replies and notice
     const chat=Array.from({length:100},()=>({mes:'x'}));
     const worldInfoHost={worldInfoCache:cache};
     const getContext=vm.runInNewContext(contextSource+'\ngetSlothCoverageContext',{
-        Map,worldInfoHost,chat,getSlothSourceState:()=>({view:sourceView(chat),markers:{}}),getSceneMarkers:()=>({}),getCurrentStmbChatRef:()=>({fileName:'a',chatId:'a'}),
+        ignoresSlothBookCoverage,Map,worldInfoHost,chat,getSlothSourceState:()=>({view:sourceView(chat),markers:{}}),getSceneMarkers:()=>({}),getCurrentStmbChatRef:()=>({fileName:'a',chatId:'a'}),
         getStmbChatKey:()=>chatKey,extension_settings:{sloth_mb:{}},
         getNexusRoleResolutionForChatRef:role=>({state:'ready',name:roles[role]}),
     });

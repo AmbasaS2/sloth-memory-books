@@ -1,3 +1,4 @@
+import {ignoresSlothBookCoverage} from './slothCollectionReset.js';
 import {sourceView,linkSources} from './slothSources.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ function harness() {
         slothCollection:{chatKey:'character:A.png:chat-a',books:{nexus:'N',memory:'M'},savedRanges:[[1,1]]},
     };
     const current={type:'character',avatarUrl:'A.png',fileName:'chat-a'};
-    const scope={chat,sourceView,getSlothSourceState:()=>({view:sourceView(chat),markers:metadata}),getSceneMarkers:()=>metadata,t:message=>message,fingerprintSlothReviewedRanges,isCompletedSceneEntry,readSlothBookCoverage,mergeSlothCoverageRanges,
+    const scope={ignoresSlothBookCoverage,chat,sourceView,getSlothSourceState:()=>({view:sourceView(chat),markers:metadata}),getSceneMarkers:()=>metadata,t:message=>message,fingerprintSlothReviewedRanges,isCompletedSceneEntry,readSlothBookCoverage,mergeSlothCoverageRanges,
         getStmbChatKey:ref=> 'character:A.png:'+(ref?.fileName||'chat-a')};
     const fn=vm.runInNewContext(body+'\nactiveSource',scope);
     return {fn,metadata,chat,current};

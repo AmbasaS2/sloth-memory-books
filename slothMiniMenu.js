@@ -163,7 +163,7 @@ export function createSlothMiniMenu({labels,readStatus,readBoundary,readUncollec
         if(setHidden(footer,!boundary))layoutChanged=true;
         if(boundary&&setText(footer,boundary.valid?text('start').replace('{{start}}',String(boundary.start)):text('stale')))layoutChanged=true;
         for(const button of buttons){
-            const disabled=busy||(button.dataset.action==='boundary-clear'&&!boundary);
+            const disabled=busy;
             if(button.disabled!==disabled)button.disabled=disabled;
         }
         if(layoutChanged)queuePosition();

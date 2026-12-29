@@ -17,6 +17,7 @@ import { rememberNexusChatWorlds,isAssignedToAnotherNexusCharacter } from './nex
 import { getMemoryBooksMode } from './memoryBooksMode.js';
 import { resolveSlothReviewProfile, resolveSlothTranslationProfile, getSlothProfileChoice, resolveSlothProfileChoice } from './slothProfileSelection.js';
 import { sourceView, sourceState, linkSources, recoverJournal, sceneSourceIds } from './slothSources.js';
+import { ignoresSlothBookCoverage, hasSlothCollectionHistory, isVerifiedEmptySlothMemory, planSlothCollectionRestart } from './slothCollectionReset.js';
 import { readSlothBookCoverage, mergeSlothCoverageRanges, slothConflictRanges, slothReceiptOpenRanges, nextSlothReceiptOpenRanges } from './slothMemoryBoundary.js';
 import { getSlothSourceConflict, sourceReferenceRanges, stageSlothSourceRepair, repairSlothSourceMarkers, verifiedSlothDeletionRebase } from './slothSourceIntegrity.js';
 import { stableHashString } from './clipReviewPolicy.js';
@@ -413,7 +414,7 @@ function activeSource(ref, memoryBook, roleNames, afterId = -1, selectedRange = 
     assertSlothLegacyCoverage(reviewed);
     const merged=mergeSlothCoverageRanges({chatLength:chat.length,chatKey:currentKey,roles:roleNames,
         receipt:prior,reviewedRanges:reviewed?.ranges||[],
-        bookRanges:memoryBook&&!owner&&!prior.links?readSlothBookCoverage(memoryBook,[ref.fileName,ref.chatId]):[]});
+        bookRanges:memoryBook&&!owner&&!prior.links&&!ignoresSlothBookCoverage(markers,currentKey,roleNames)?readSlothBookCoverage(memoryBook,[ref.fileName,ref.chatId]):[]});
     // Explicit row selection can override a start on a visible turn, but
     // selecting a summary must not implicitly opt in its earlier originals.
     const boundary=selectedRange&&!view.slots?null:manualSlothBoundary(markers,ref);
@@ -2829,7 +2830,60 @@ export function getSlothCollectionBoundary(ref=getCurrentStmbChatRef()) {
     return boundary && {...boundary,start:view.slot(boundary.start),...(view.slots?{sourceStart:boundary.start}:{})};
 }
 
-// This is a future source filter, not a collection receipt.
+// Resolve exactly the current chat’s configured pair.
+function restartSlothRoles(ref,settings){
+    const nexus=getNexusRoleResolutionForChatRef('nexus',ref,settings);
+    const memory=getNexusRoleResolutionForChatRef('memory',ref,settings);
+    return nexus.state==='ready'&&memory.state==='ready'&&nexus.name!==memory.name?
+        {nexus:nexus.name,memory:memory.name}:null;
+}
+async function restartSlothCollection(ref,{emptyBook,roles=restartSlothRoles(ref,extension_settings.sloth_mb),alreadyLocked=false}={}){
+    const key=getStmbChatKey(ref),settings=extension_settings.sloth_mb;
+    if((collectorBusy&&!alreadyLocked)||isSlothRoleSyncPending()||getStmbChatKey()!==key||
+        getMemoryBooksMode(settings,ref,key)!=='sloth'||hasLocalSlothUndoPending(getSceneMarkers(),ref))return false;
+    if(!alreadyLocked)collectorBusy=true;
+    try{
+        await waitForProgressChatSave(ref);
+        const assertCurrent=()=>{
+            if(getStmbChatKey()!==key||extension_settings.sloth_mb!==settings||
+                getMemoryBooksMode(settings,ref,key)!=='sloth'||hasLocalSlothUndoPending(getSceneMarkers(),ref)||
+                stringify(restartSlothRoles(ref,settings))!==stringify(roles))throw slothWriteConflict();
+        };
+        assertCurrent();
+        if(emptyBook!==undefined){
+            // Read under the collector lock; never reset on an unavailable book.
+            emptyBook=await loadServerWorld(roles.memory);
+            if(!isVerifiedEmptySlothMemory(emptyBook)||!hasSlothCollectionHistory(getSceneMarkers(),key,roles))return false;
+        }
+        assertCurrent();
+        const before=getSceneMarkers();
+        const receipt=before?.slothCollection;
+        const undoId=emptyBook===undefined||receipt?.chatKey===key&&receipt.books?.memory===roles?.memory&&receipt.books?.nexus===roles?.nexus?receipt?.undoTransactionId:null;
+        const expected=await patchVerifiedSlothMetadata(ref,live=>{
+            assertCurrent();
+            return planSlothCollectionRestart(live,key,roles,emptyBook===undefined?{}:{emptyBook})??live;
+        });
+        const stored=await readCurrentSlothChatForWrite(ref);
+        if(canonicalSlothWriteSnapshot(normalizeSlothWriteMarkers(expected))!==
+            canonicalSlothWriteSnapshot(normalizeSlothWriteMarkers(stored[0].chat_metadata.sloth_mb)))throw slothWriteConflict();
+        if(undoId)try{
+            const history=await readUndoHistory(ref);
+            if(history.journal?.id===undoId)await writeUndoHistory(history,null);
+        }catch(error){console.warn('Sloth: obsolete collection undo could not be retired.',error);}
+        if(getSlothRecentCollectionResult(key))recentSlothCollectionResult=null;
+        invalidateSlothAutomaticProgress();
+        return {saved:true};
+    }finally{if(!alreadyLocked)collectorBusy=false;}
+}
+export async function reconcileEmptySlothMemory(name=null,{alreadyLocked=false}={}){
+    const settings=extension_settings.sloth_mb,ref=getCurrentStmbChatRef(),key=getStmbChatKey(ref);
+    if((collectorBusy&&!alreadyLocked)||isSlothRoleSyncPending()||ref?.type!=='character'||!ref.fileName||
+        getMemoryBooksMode(settings,ref,key)!=='sloth'||hasLocalSlothUndoPending(getSceneMarkers(),ref))return false;
+    const roles=restartSlothRoles(ref,settings);
+    if(!roles||(name&&name!==roles.memory)||!hasSlothCollectionHistory(getSceneMarkers(),key,roles))return false;
+    // The server, rather than a cold or missing cache, establishes emptiness.
+    return !!(await restartSlothCollection(ref,{emptyBook:true,roles,alreadyLocked}));
+}
 export async function setSlothCollectionBoundary(start, expectedRef=getCurrentStmbChatRef()) {
     if(collectorBusy||isSlothRoleSyncPending())throw new Error(t('A Sloth operation is already in progress.','sloth_mb_Runtime_ASlothOperationIsAlreadyInProgress'));
     const ref=structuredClone(expectedRef),key=getStmbChatKey(ref),settings=extension_settings.sloth_mb;
@@ -2837,13 +2891,14 @@ export async function setSlothCollectionBoundary(start, expectedRef=getCurrentSt
         throw new Error(t('Choose Sloth mode in Memory Books settings first.','sloth_mb_ModeSlothRequired'));
     if(hasLocalSlothUndoPending(getSceneMarkers(),ref))throw new Error(t('Finish the interrupted undo in Memory Workshop first.','sloth_mb_SlothUndoPending'));
     if(start!==null&&(!Number.isSafeInteger(start)||start<0||!chat.length||start>chat.length))throw new Error(t('Invalid collection start.','sloth_mb_Runtime_InvalidCollectionStart'));
+    if(start===null)return restartSlothCollection(ref);
     const current=getSceneMarkers()?.slothManualBoundary??null;
     // The original command may set the last existing message as its
     // checkpoint. Anchor the next (not yet existing) message to its predecessor.
     const {view,owner}=getSlothSourceState();
-    if(start!==null)start=view.start(start);
-    const anchor=start===null?null:Math.min(start,view.chat.length-1);
-    const next=start===null?null:{version:1,chatKey:key,start,anchor,
+    start=view.start(start);
+    const anchor=Math.min(start,view.chat.length-1);
+    const next={version:1,chatKey:key,start,anchor,
         sourceVersion:2,links:linkSources(view,anchor,sha256,owner),fingerprint:fingerprintSlothReviewedRanges(view.chat,[[anchor,anchor]],true)};
     collectorBusy=true;
     try {
@@ -2860,9 +2915,8 @@ export async function setSlothCollectionBoundary(start, expectedRef=getCurrentSt
             if(next&&!needsReview&&getSlothSourceConflict(markers,key))throw Object.assign(new Error(t('After deleting messages, set the collection start again. For edits, review the source ranges in Memory Workshop.','sloth_mb_SlothSourceConflict')),{code:'STMB_SLOTH_SOURCE_CONFLICT'});
             if(next&&(start>sourceView(chat).chat.length||fingerprintSlothReviewedRanges(sourceView(chat).chat,[[anchor,anchor]],true)!==next.fingerprint))throw slothWriteConflict();
             const updated={...markers};
-            if(next)updated.slothManualBoundary=next;
-            else delete updated.slothManualBoundary;
-            // Reset the attempt throttle only; keep all genuine receipts.
+            updated.slothManualBoundary=next;
+            // Setting a start is still only a filter; keep genuine receipts.
             delete updated.slothAutomatic;
             return updated;
         });
@@ -4355,6 +4409,11 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         if(range!==null&&(!Array.isArray(range)||range.length!==2||!range.every(Number.isSafeInteger)||
             range[0]<0||range[0]>range[1]||range[1]>=chat.length||automatic))throw new Error(t('Invalid collection range.','sloth_mb_Runtime_InvalidCollectionRange'));
         const kind=automatic?'automatic':range||interactiveRange?'partial':'collect';
+        if(!automatic&&!interactiveRange&&!retry&&getSceneMarkers()?.slothCollection){
+            const name=getSceneMarkers().slothCollection.books?.memory;
+            const cached=name&&worldInfoCache instanceof Map?Map.prototype.get.call(worldInfoCache,name):null;
+            if(isVerifiedEmptySlothMemory(cached))await reconcileEmptySlothMemory(name,{alreadyLocked:true});
+        }
         const originalBoundary=structuredClone(getSceneMarkers()?.slothManualBoundary??null);
         const reportProgress=(text,extra={})=>{
             setSlothCollectionProgress(progressChatKey,text,{kind,startedAt:collectionStartedAt,...extra});
