@@ -2,7 +2,7 @@ import { wireValue, unsupportedOption } from './request-text.mjs';
 // Copyright (C) 2024–2026 Aiko Hanasaki
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { renderPromptBlocks, hasCustomPromptBlockOrder } from './promptBlockOrder.js';
+import { SCENE_TITLE_RULE, renderPromptBlocks, hasCustomPromptBlockOrder } from './promptBlockOrder.js';
 import { getEffectivePrompt, getCurrentApiInfo, normalizeCompletionSource, estimateTokens, isStmbStopError, StmbCancelledError, normalizeAdditionalContextEntries } from './utils.js';
 import { characters, this_chid, substituteParams, getRequestHeaders } from '../../../../script.js';
 import { getStreamingReply, oai_settings, ZAI_ENDPOINT } from '../../../openai.js';
@@ -47,7 +47,7 @@ const MEMORY_RESPONSE_JSON_SCHEMA = Object.freeze({
             },
             title: {
                 type: 'string',
-                description: 'A short title for the memory.',
+                description: 'One concrete event, 2-5 words, maximum 7. No date, em dash, colon or subtitle.',
             },
             keywords: {
                 type: 'array',
@@ -1709,7 +1709,7 @@ async function buildPrompt(compiledScene, profile) {
         ...getGroupMemoryProfile(profile || {}, {}, metadata),
         stmbPromptTarget: metadata?.stmbPromptTarget || profile?.stmbPromptTarget || '',
     };
-    const systemPrompt = await getEffectivePrompt(promptProfile);
+    const systemPrompt = (await getEffectivePrompt(promptProfile)) + '\n\n' + SCENE_TITLE_RULE;
     
     // Use substituteParams to allow for standard macros like {{char}} and {{user}}
     const groupName = metadata.groupName || metadata.characterName || '';

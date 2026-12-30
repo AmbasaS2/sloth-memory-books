@@ -12,7 +12,7 @@ export const SLOTH_SCENE_PROMPT_V13 = [
     "Write all output in English. Return one standards-compliant JSON object with exactly these fields and layout:",
     "",
     "{",
-    "  \"title\": \"[date, date range, or Unknown] | [concise event-focused title]\",",
+    "  \"title\": \"[short event title]\",",
     "  \"content\": \"**Timeline**: [same date, date range, or Unknown]\\n\\n**Scene**\\n[connected event-memory paragraph]\\n\\n[another paragraph only for another distinct local arc]\\n\\n**Result**\\n[one concise sentence naming the single defining completed consequence]\",",
     "  \"keywords\": [\"string\", \"string\", \"string\", \"string\", \"string\"]",
     "}",

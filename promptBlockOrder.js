@@ -1,6 +1,8 @@
 // Copyright (C) 2024–2026 Aiko Hanasaki; fork modifications (C) 2026 AmbasaS2
 // SPDX-License-Identifier: AGPL-3.0-only
 
+export const SCENE_TITLE_RULE = "Scene title only (overrides any other title instructions, including examples and older titles): Name one central event with a concrete, searchable noun phrase. Aim for 2-5 English words, never more than 7. Keep other languages equally brief. Omit unnecessary articles and modifiers. No em dash, colon, subtitle, list of events, poetic metaphor, numbering or date. Dates belong only in Timeline. Apply this rule only to the Scene title field.";
+
 export const DEFAULT_PROMPT_BLOCK_ORDERS = Object.freeze({
     summary: Object.freeze(['instructions','additionalContext','previousMemories','sceneTranscript']),
     sidePrompt: Object.freeze(['instructions','priorEntry','previousMemories','additionalContext','sceneText','responseFormat']),
