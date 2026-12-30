@@ -838,6 +838,7 @@ const defaultSettings = {
     showConsolidationPreviews: false,
     showNotifications: true,
     showFloatingClipButton: false,
+    showRegenerateMemoryButton: false,
     memoryBoundaryMode: DEFAULT_MEMORY_BOUNDARY_MODE,
     memoryBoundaryButtonPosition: null,
     narratorCastDrawerPosition: null,
@@ -4898,7 +4899,7 @@ async function refreshLorebookRegenerationActions() {
       }
       let eligibility = getRegenerationEligibility(entry, lorebookData, regenerationIndexes);
       const isSidePrompt = eligibility.kind === "sidePrompt" || isSidePromptEntryTitle(entry.comment);
-      if (entry.stmemorybooks !== true && !isSidePrompt) {
+      if (!isSidePrompt && (entry.stmemorybooks !== true || extension_settings.sloth_mb?.moduleSettings?.showRegenerateMemoryButton !== true)) {
         row.querySelector('.sloth_mb-regenerate-entry')?.remove();
         continue;
       }
@@ -5662,6 +5663,7 @@ async function executeQueuedLorebookRegenerationJob(job, jobContext) {
 }
 
 async function handleLorebookEntryRegeneration(button) {
+  if (button?.dataset?.entryKind !== 'sidePrompt' && extension_settings.sloth_mb?.moduleSettings?.showRegenerateMemoryButton !== true) return;
   const reminderChatKey = getStmbChatKey();
   const memoryBooksContext = getCurrentMemoryBooksContext();
   if (isProcessingMemory || isProcessingArc) {
@@ -14321,6 +14323,31 @@ function closeSlothRecallPickers(root, except=null) {
   }
 }
 
+function mountMemoryRegenerationSetting(root, options, t) {
+    const anchor = root.querySelector('#sloth_mb-sloth-advanced-chat .sloth_mb-sloth-hide-setting');
+    if (!anchor || root.querySelector('#sloth_mb-show-regenerate-memory')) return;
+    const doc = root.ownerDocument;
+    const row = doc.createElement('div');
+    const note = doc.createElement('small');
+    row.className = 'sloth_mb-sloth-help-row';
+    row.style.flexWrap = 'nowrap';
+    row.innerHTML = '<label class="checkbox_label" style="min-width:0"><input id="sloth_mb-show-regenerate-memory" type="checkbox" aria-describedby="sloth_mb-regenerate-memory-help"> <span></span></label> <button type="button" class="sloth_mb-sloth-info" aria-expanded="false" aria-controls="sloth_mb-regenerate-memory-help"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>';
+    const caption = t('Show the Regenerate memory button', 'sloth_mb_ShowRegenerateMemory');
+    row.querySelector('input').checked = options?.showRegenerateMemoryButton === true;
+    row.querySelector('span').textContent = caption;
+    row.querySelector('button').setAttribute('aria-label', caption);
+    note.id = 'sloth_mb-regenerate-memory-help';
+    note.className = 'sloth_mb-sloth-help';
+    note.hidden = true;
+    note.textContent = t('Shows a button in the lorebook editor to regenerate memories from the original chat. Review the result before replacing the entry.', 'sloth_mb_ShowRegenerateMemoryHelp');
+    anchor.before(row, note);
+}
+function refreshMemoryRegenerationButtons(enabled) {
+    if (!enabled) {
+        for (const button of document.querySelectorAll('.sloth_mb-regenerate-entry[data-entry-kind="memory"]')) button.remove();
+    }
+    scheduleLorebookRegenerationActionsRefresh();
+}
 function mountCollectionPreviewSetting(root,options,t){
     if(root.querySelector('#sloth_mb-preview-engine'))return;
     const anchor=root.querySelector('#sloth_mb-translate-collected')?.closest('.sloth_mb-sloth-help-row')
@@ -14566,6 +14593,7 @@ function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
   });
 
   mountCollectionPreviewSetting(popupElement,extension_settings.sloth_mb?.moduleSettings,translate);
+  mountMemoryRegenerationSetting(popupElement, extension_settings.sloth_mb?.moduleSettings, translate);
   popupElement.addEventListener("change", async (e) => {
     const settings = initializeSettings();
 
@@ -14781,6 +14809,12 @@ function setupSettingsEventListeners(popupInstance = currentPopupInstance) {
         updateSharedMemorySetting(settings,'slothMemoryReminderInterval',interval,popupElement);e.target.value=String(interval);
       }
       checkSlothMemoryReminders({refresh:true});
+      await saveSettings();
+      return;
+    }
+    if (e.target.matches('#sloth_mb-show-regenerate-memory')) {
+      settings.moduleSettings.showRegenerateMemoryButton = e.target.checked;
+      refreshMemoryRegenerationButtons(e.target.checked);
       await saveSettings();
       return;
     }

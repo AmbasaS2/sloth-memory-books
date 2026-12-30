@@ -749,6 +749,8 @@
     "sloth_mb_SidePromptRegeneration_MissingTemplate": "이 실행에 사용된 사이드 프롬프트 템플릿이 더 이상 존재하지 않습니다.",
     "sloth_mb_SidePromptRegeneration_Blank": "다시 생성된 사이드 프롬프트가 비어 있습니다. 아무 내용도 덮어쓰지 않았습니다.",
     "sloth_mb_SidePromptRegeneration_Failed": "사이드 프롬프트를 다시 생성하지 못했습니다.",
+    "sloth_mb_ShowRegenerateMemory": "‘메모리 다시 생성’ 버튼 표시",
+    "sloth_mb_ShowRegenerateMemoryHelp": "로어북 편집기에서 원본 채팅을 바탕으로 기억을 다시 만듭니다. 결과를 검토한 뒤 교체할 수 있습니다.",
     "sloth_mb_Regeneration_Button": "메모리 다시 생성",
     "sloth_mb_Regeneration_ButtonTooltip": "현재 설정으로 대체 내용을 생성합니다. 항상 승인이 필요합니다.",
     "sloth_mb_Regeneration_BlockedByParent": "이 항목을 다시 생성하기 전에 상위 통합을 삭제하세요.",
