@@ -48,7 +48,7 @@ test('Workshop request → error log → explicit retry retains phase and usage 
     const run=()=>request({kind:'merge',verifyOrigin(){}},p=>requester({}, {},null,true,undefined,undefined,null,p)('private','Existing Scene merge candidates'));
     text='{"invalid":secret}';
     assert.deepEqual(await run(),{candidates:[]});
-    assert.equal(prompts.length,2);assert.match(prompts[1],/one complete JSON/);
+    assert.equal(prompts.length,3);assert.match(prompts[1],/one complete JSON/);
     assert.equal(popups.length,1);
     const record=log.get()[0].data;
     assert.equal(record.errorCode,'STMB_SLOTH_MALFORMED_JSON');
@@ -58,7 +58,7 @@ test('Workshop request → error log → explicit retry retains phase and usage 
     full.model='private';full.choices[0].finish_reason='length';
     scope.showCollectionPopup=()=>0;
     await assert.rejects(run(),{code:'STMB_WORKSHOP_CANCELLED'});
-    assert.equal(prompts.length,3);assert.equal(log.get()[1].data.errorCode,'STMB_SLOTH_OUTPUT_TRUNCATED');
+    assert.equal(prompts.length,4);assert.equal(log.get()[1].data.errorCode,'STMB_SLOTH_OUTPUT_TRUNCATED');
     assert.doesNotMatch(JSON.stringify(log.get()),/private|secret/);
 });
 const merge='Existing Scene merge candidates';
@@ -139,5 +139,20 @@ test('Workshop distinguishes valid JSON prefixes from syntax errors without acce
     }
     for(const invalid of ['{"a": [1,]', '{"a": [1 2', '{"a": tru e', '{"a": "\\u12Z', '{"a": [1}', '{"a": [nope', '{"a": "bad\\q']){
         assert.throws(()=>parseWorkshopObject(invalid),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    }
+});
+
+test('repair structural punctuation only after an intact value and a normal finish',()=>{
+    const full={choices:[{finish_reason:'stop'}]};
+    const text='Rain ｛[]｝， "cold"';
+    const raw=JSON.stringify({content:text});
+    for(const body of [raw.slice(0,-1),raw.slice(0,-1)+']','｛content：'+JSON.stringify(text)+'｝']){
+        assert.equal(parseWorkshopObject(body,'Combined Scene draft',full).content,text);
+    }
+    for(const body of [raw.slice(0,-2),raw.slice(0,-1)+',',raw+' '+raw.replace('Rain','Wind')]){
+        assert.throws(()=>parseWorkshopObject(body,'Combined Scene draft',full));
+    }
+    for(const provider of [{},{finish_reason:'length'},{...full,truncated:true}]){
+        assert.throws(()=>parseWorkshopObject(raw.slice(0,-1),'Combined Scene draft',provider));
     }
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {objectEnd,parseCollectionJson} from './slothSingleRecovery.js';
+import {objectEnd,parseCollectionJson,repairAnswerEnvelope} from './slothSingleRecovery.js';
 
 function fail(code){
     throw Object.assign(new Error('Invalid Workshop response.'),{code:'STMB_SLOTH_'+code});
@@ -288,7 +288,7 @@ function incompleteJsonPrefix(body){
 
 export function parseWorkshopObject(raw,phase,full,{recoverTranslations=false}={}){
     recoverTranslations=recoverTranslations&&phase==='Workshop draft translation';
-    const input=answerText(raw,full).trim();
+    const input=repairAnswerEnvelope(answerText(raw,full),full).trim();
     if(!input)return fail('EMPTY_RESPONSE');
     if(input.startsWith('"')&&input.endsWith('"')){
         let decoded;

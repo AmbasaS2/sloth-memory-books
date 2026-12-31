@@ -182,3 +182,14 @@ test('format recovery never retries truncation, unknown stop reason, transport e
     await assert.rejects(blocked.runCollection(),{code:'STMB_SLOTH_INPUT_BUDGET',slothCollectionPhase:'Collection format retry'});
     assert.equal(blocked.requests.length,1);
 });
+
+test('normally stopped collection closes the envelope locally without a second request',async()=>{
+    for(const text of ['{"events":[],"edits":[]','{"events":[{"scene":"snow"}','{"events":[{"scene":"snow"}}']){
+        const f=requestFixture({text,full:{finish_reason:'stop'}});
+        const result=await f.runCollection();
+        assert.equal(f.requests.length,1);
+        assert.equal(result.events.length,text.includes('snow')?1:0);
+    }
+    const limit=requestFixture({text:'{"events":[]',full:{finish_reason:'stop',usage:{completion_tokens:20000}}});
+    await assert.rejects(limit.runCollection(),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
+});

@@ -151,7 +151,7 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
         const { nanogpt_provider, nanogpt_payg_override, reasoning_effort } = oai_settings;
         Object.assign(extra, { nanogpt_provider, nanogpt_payg_override, reasoning_effort });
     }
-    return async (prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest,{recoverTranslationPreview=false,plainTranslationFallback=false,collectionFormatRecovery=false}={})=>{
+    return async function ask(prompt,phase,parse=parseStrictJSON,translationSources=null,onRequest,{recoverTranslationPreview=false,plainTranslationFallback=false,collectionFormatRecovery=false,formatRetry=false}={}){
         if(signal?.aborted)throw new Error('Collection cancelled.');
         let estimate=null;
         const workshop=phase.startsWith('Workshop Scene')||['Workshop keywords','Nexus health review','Memory revision',
@@ -212,17 +212,27 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
         if(plainTranslationFallback&&slothOutputLimitSuspected(full,estimate?.output??max))
             throw Object.assign(new Error('The plain translation reached the requested output limit.'),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
         onUsage(full?.usage,phase,estimate);
+        const atLimit=slothOutputLimitSuspected(full,estimate?.output??max);
+        const envelope=atLimit?{...full,truncated:true}:full;
         try {
             if((workshop||phase==='Workshop draft translation')&&parse===parseStrictJSON){
-                const value=parseWorkshopObject(text,phase,full);
+                const value=parseWorkshopObject(text,phase,envelope);
                 if(diagnostic)diagnostic.phase='review';
                 return value;
             }
             if(!recoverTranslationPreview&&!plainTranslationFallback&&!collectionFormatRecovery&&(typeof text!=='string'||!text.trim()))throw Object.assign(new Error('AI returned no usable text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
-            return recoverTranslationPreview||plainTranslationFallback||collectionFormatRecovery?parse(text,phase,full):parse(text,phase);
+            return recoverTranslationPreview||plainTranslationFallback||collectionFormatRecovery?parse(text,phase,envelope):parse(text,phase);
         }catch(error){
             if(['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_EXTRACTION'].includes(error?.code)&&slothOutputLimitSuspected(full,estimate?.output??max))
                 throw Object.assign(new Error('The unusable response reached the requested output limit.',{cause:error}),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
+            if(workshop&&!atLimit&&!formatRetry&&!onPhase?.retryFormat&&parse===parseStrictJSON&&
+                ['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_WORKSHOP_INCOMPLETE'].includes(error?.code)&&
+                /^(stop|end_turn|stop_sequence|completed)$/i.test(full?.choices?.[0]?.finish_reason??full?.finish_reason??full?.stop_reason)){
+                signal?.throwIfAborted();
+                verifyOrigin();
+                return ask(prompt+'\nReturn only one complete JSON object in the requested schema. Preserve source IDs and facts. Escape quotes and line breaks inside strings and close all brackets.',
+                    phase,parse,translationSources,onRequest,{formatRetry:true});
+            }
             // A normal stop with malformed collection JSON is eligible for
             // one explicit format re-request. Do not retry transport failures,
             // cancellation, length limits or uncertain/absent stop reasons.

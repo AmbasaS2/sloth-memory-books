@@ -80,6 +80,54 @@ function objectEnd(input,start) {
     return -1;
 }
 export {objectEnd,parseCollectionJson};
+
+// Only close a normally finished answer after a complete string or container.
+// Never finish a number (possibly a partial UID), quoted prose or a pending row.
+export function repairAnswerEnvelope(raw,full) {
+    if(typeof raw!=='string')return raw;
+    const finish=full?.choices?.[0]?.finish_reason??full?.finish_reason??full?.stop_reason;
+    const complete=!full?.truncated && /^(stop|end_turn|stop_sequence|completed)$/i.test(finish);
+    const source=raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi,'').replace(/^\[Result\]\s*/i,'');
+    if(!/^[{\[｛［]/u.test(source))return raw;
+    const punctuation={'｛':'{','｝':'}','［':'[','］':']','：':':','，':','};
+    const stack=[];
+    let out='',quoted=false,escaped=false;
+    for(let i=0;i<source.length;i++){
+        const char=source[i];
+        if(quoted){
+            out+=char;
+            if(escaped)escaped=false;
+            else if(char==='\\')escaped=true;
+            else if(char==='"')quoted=false;
+            continue;
+        }
+        let c=punctuation[char]??char;
+        if(c==='"')quoted=true;
+        if(c==='{'||c==='[')stack.push(c==='{'?'}':']');
+        if(c==='}'||c===']'){
+            if(!stack.length)return raw;
+            const expected=stack.pop();
+            if(c!==expected){
+                if(!complete||!/[\]}"]$/.test(out.trimEnd()))return raw;
+                if(!stack.length)c=expected;
+                else if(stack.at(-1)===c&&i===source.length-1){
+                    out+=expected;
+                    stack.pop();
+                }else return raw;
+            }
+        }
+        out+=c;
+        if(!stack.length&&i<source.length-1)return raw;
+    }
+    if(quoted)return raw;
+    if(stack.length){
+        if(!complete||stack.length>8||!/[\]}"]$/.test(out.trimEnd()))return raw;
+        out+=stack.reverse().join('');
+    }
+    if(out===source)return raw;
+    try{parseClosedCollectionJson(out);}catch{return raw;}
+    return out;
+}
 function readRows(input,start) {
     const rows=[];
     let i=start,invalid=0;
@@ -251,7 +299,7 @@ export function parseWholeSlothCollection(raw,phase,full) {
     const answer=collectionProviderAnswer(raw,full);
     if(typeof answer!=='object'&&!String(answer??'').trim())
         throw Object.assign(new Error('AI returned no usable answer text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
-    const value=parseCompleteSlothObject(answer,{repairClosedSyntax:true});
+    const value=parseCompleteSlothObject(repairAnswerEnvelope(answer,full),{repairClosedSyntax:true});
     const events=value.events??value.scenes??value.Events??value.Scenes;
     const edits=value.edits??value.nexusEdits??value.nexus_edits??value.Edits;
     const deferred=value.deferred??value.Deferred??[];
