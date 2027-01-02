@@ -4668,7 +4668,7 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         if(retry&&(stringify(draftBinding)!==retry.binding||requestConfig!==retry.requestConfig))throw slothWriteConflict();
         const autoAttempt=automatic ? {chatKey:automaticChatKey,through:sourceIds.at(-1),books:roleNames,
             status:'running',attemptId:Date.now()} : null;
-        const autoWindow=autoAttempt && partialSource ? {attempt:autoAttempt,through:currentChunk.at(-1).id} : null;
+        let autoWindow=autoAttempt && partialSource ? {attempt:autoAttempt,through:currentChunk.at(-1).id} : null;
         if (automatic) {
             await readReviewedChat(ref,sourceIds,fingerprint);
             await patchVerifiedSlothMetadata(ref,markers=>{
@@ -4774,6 +4774,13 @@ export async function runNexusCollector({profileIndex, stConnectionProfileId, au
         });
         failurePhase='stage';
         checkBeforeSave();
+        // Count the unread tail toward the next automatic trigger only on progress.
+        // A stalled response must not start a paid retry loop.
+        if(autoAttempt&&collection.partialReply&&collection.pendingRanges?.length){
+            const nextMissing=collection.pendingRanges[0][0];
+            if(currentChunk.some(m=>m.id>through&&m.id<nextMissing))
+                autoWindow={attempt:autoAttempt,through:nextMissing-1};
+        }
         const {scenes,reviewFailed=false,skippedScenes=0}=collection;
         const nexusStage=collection.preparedNexus??(collection.edits.length?stageWholeSlothNexus(originalBooks.nexus,collection.edits,
             book=>createWorldInfoEntry(roleNames.nexus,book),nexusOptions):null);

@@ -349,7 +349,9 @@ export function parseWholeSlothCollection(raw,phase,full) {
     if(!result.events.length&&!result.edits.length&&!result.deferred.length&&
         ![events,edits,value.deferred,value.Deferred].some(Array.isArray))
         throw Object.assign(new Error('The AI response contains no collection fields.'),{code:'STMB_SLOTH_MALFORMED_JSON'});
-    result.recoveryUncertain=partial||(!Array.isArray(deferred)&&!record(deferred)&&!!deferred);
+    const finish=full?.choices?.[0]?.finish_reason??full?.finish_reason??full?.stop_reason??'';
+    result.partialReply=partial||full?.truncated===true||/length|max_tokens|max_output/i.test(finish);
+    result.recoveryUncertain=!Array.isArray(deferred)&&!record(deferred)&&!!deferred;
     result.skippedNexusEdits=edits!=null&&!Array.isArray(edits)&&!record(edits)?1:0;
     return result;
 }
@@ -418,7 +420,11 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     // a shared incident that extends to the current source boundary.
     const covered=new Set(),unfinished=new Set(deferred.flatMap(row=>row.messageIds));
     for(const scene of scenes){
-        const ids=raw.recoveryUncertain?[]:fallbackIds.has(scene.id)?scene.messageIds.filter(id=>!unfinished.has(id)):scene.messageIds;
+        // A closed row with explicit valid IDs is independently collectible.
+        // Window-wide fallback is provenance only when the reply was cut off.
+        const fallback=fallbackIds.has(scene.id);
+        const ids=raw.recoveryUncertain||(raw.partialReply&&fallback)?[]:
+            (raw.partialReply||fallback)?scene.messageIds.filter(id=>!unfinished.has(id)):scene.messageIds;
         scene.collectedRanges=collectionRanges(ids);
         for(const id of ids)covered.add(id);
     }
@@ -429,7 +435,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     const openIds=new Set(activeDeferred.flatMap(row=>row.messageIds));
     const pending=sourceIds.filter(id=>!covered.has(id));
     return {plan:{events,deferred:activeDeferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
-        scenes,skippedScenes,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
+        scenes,skippedScenes,partialReply:!!raw.partialReply,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
         unclassifiedRanges:collectionRanges(pending.filter(id=>!openIds.has(id)))};
 }
 

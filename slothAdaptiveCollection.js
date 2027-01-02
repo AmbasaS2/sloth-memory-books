@@ -209,7 +209,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
     check();
     let cursor=0,limit=rejection?smaller(messages.length,rejection):SLOTH_SOURCE_WINDOW_MESSAGES,state=initialState,carry=[],rounds=0;
     const scenes=[],held=[],changesByUid=new Map(),unclassified=new Set(),parkedOpen=new Set(),earlierCovered=new Set();
-    let inputTokens=0,inputTokensExact=true,reviewFailed=false,skippedScenes=0,skippedNexusEdits=0,sceneProposed=0,nexusProposed=0;
+    let partialReply=false,inputTokens=0,inputTokensExact=true,reviewFailed=false,skippedScenes=0,skippedNexusEdits=0,sceneProposed=0,nexusProposed=0;
     const sourceIds=messages.map(m=>m.id);
     while(cursor<messages.length) {
         check();
@@ -244,6 +244,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
             // Keep preceding drafts on a bad later response. The unread tail stays pending.
             if(scenes.length&&['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED','STMB_SLOTH_SCENE_BODY'].includes(error?.code)){
                 for(const message of messages.slice(cursor))unclassified.add(message.id);
+                partialReply=true;
                 skippedScenes++;
                 break;
             }
@@ -290,6 +291,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
         inputTokens=inputTokens===null||!Number.isFinite(result.inputTokens)?null:inputTokens+result.inputTokens;
         inputTokensExact&&=result.inputTokensExact===true;
         reviewFailed||=result.reviewFailed===true;
+        partialReply||=result.partialReply===true;
         skippedScenes+=result.skippedScenes??0;
         skippedNexusEdits+=result.skippedNexusEdits??0;
         sceneProposed+=result.collectionProposals?.scenes??result.scenes.length;
@@ -308,7 +310,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
     const changes=[...changesByUid.values()].filter(c=>c.action==='create'||c.before!==c.after);
     return {scenes,edits:changes,preparedNexus:{staged:state.nexus,changes,held},pendingRanges:slothSourceRanges(sourceIds.filter(id=>!covered.has(id))),openRanges,
         unclassifiedRanges:slothSourceRanges(sourceIds.filter(id=>unclassified.has(id)&&!covered.has(id)&&!parkedOpen.has(id))),
-        skippedScenes,skippedNexusEdits,reviewFailed,inputTokens,inputTokensExact:inputTokens!==null&&inputTokensExact,
+        partialReply,skippedScenes,skippedNexusEdits,reviewFailed,inputTokens,inputTokensExact:inputTokens!==null&&inputTokensExact,
         collectionProposals:{scenes:sceneProposed,nexusEdits:nexusProposed},splitBatches:rounds};
 }
 
