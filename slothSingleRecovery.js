@@ -339,10 +339,17 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
         !sourceIds.length||sourceIds.some((id,i)=>!Number.isSafeInteger(id)||id<0||(i&&id<=sourceIds[i-1])))
         throw new Error('Invalid original collection source.');
     const allowed=new Set(sourceIds),events=[],deferred=[],scenes=[];
+    let skippedScenes=0;
     const add=(row,index,open)=>{
         if(!record(row))throw new Error('The AI response was incomplete or unreadable.');
-        const range=sourceFor(row,sourceIds,allowed);
-        if(range.invalid)throw Object.assign(new Error('Scene source range is invalid.'),{code:'STMB_SLOTH_SOURCE_RANGE'});
+        // sourceFor already intersects with the actual prompt IDs, including gaps.
+        let range=sourceFor(row,sourceIds,allowed);
+        if(!range.ids.length&&Array.isArray(row.messageIds))
+            range=sourceFor({messageIds:row.messageIds},sourceIds,allowed);
+        if(!range.ids.length){
+            if(!open&&row.complete!==false)skippedScenes++;
+            return;
+        }
         const item={id:'event-'+(index+1),title:text(row.title)||text(row.result),reason:text(row.reason),
             result:text(row.result),segments:collectionRanges(range.ids),messageIds:range.ids,start:range.ids[0],end:range.ids.at(-1)};
         if(open||row.complete===false){deferred.push({...item,explicitOpen:true});return;}
@@ -359,6 +366,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     };
     raw.events.forEach((row,i)=>add(row,i,false));
     (raw.deferred??[]).forEach((row,i)=>add(row,raw.events.length+i,true));
+    if(skippedScenes&&!scenes.length)throw Object.assign(new Error('No completed scene references selected messages.'),{code:'STMB_SLOTH_SOURCE_RANGE'});
     events.sort((a,b)=>a.end-b.end);scenes.sort((a,b)=>a.end-b.end);
     // A completed Scene owns its source for collection progress. A fully
     // covered interior incident is not an active tail merely because the AI
@@ -376,7 +384,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     const openIds=new Set(activeDeferred.flatMap(row=>row.messageIds));
     const pending=sourceIds.filter(id=>!covered.has(id));
     return {plan:{events,deferred:activeDeferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
-        scenes,skippedScenes:0,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
+        scenes,skippedScenes,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
         unclassifiedRanges:collectionRanges(pending.filter(id=>!openIds.has(id)))};
 }
 
