@@ -339,17 +339,16 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
         !sourceIds.length||sourceIds.some((id,i)=>!Number.isSafeInteger(id)||id<0||(i&&id<=sourceIds[i-1])))
         throw new Error('Invalid original collection source.');
     const allowed=new Set(sourceIds),events=[],deferred=[],scenes=[];
-    let skippedScenes=0;
+    const fallbackIds=new Set();
     const add=(row,index,open)=>{
         if(!record(row))throw new Error('The AI response was incomplete or unreadable.');
-        // sourceFor already intersects with the actual prompt IDs, including gaps.
-        let range=sourceFor(row,sourceIds,allowed);
-        if(!range.ids.length&&Array.isArray(row.messageIds))
-            range=sourceFor({messageIds:row.messageIds},sourceIds,allowed);
-        if(!range.ids.length){
-            if(!open&&row.complete!==false)skippedScenes++;
-            return;
+        // The request window is authoritative when the model misnumbers a completed scene.
+        const range=sourceFor(row,sourceIds,allowed);
+        if(range.invalid&&!open&&row.complete!==false){
+            range.ids=[...sourceIds];
+            fallbackIds.add('event-'+(index+1));
         }
+        if(!range.ids.length)return;
         const item={id:'event-'+(index+1),title:text(row.title)||text(row.result),reason:text(row.reason),
             result:text(row.result),segments:collectionRanges(range.ids),messageIds:range.ids,start:range.ids[0],end:range.ids.at(-1)};
         if(open||row.complete===false){deferred.push({...item,explicitOpen:true});return;}
@@ -366,16 +365,16 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     };
     raw.events.forEach((row,i)=>add(row,i,false));
     (raw.deferred??[]).forEach((row,i)=>add(row,raw.events.length+i,true));
-    if(skippedScenes&&!scenes.length)throw Object.assign(new Error('No completed scene references selected messages.'),{code:'STMB_SLOTH_SOURCE_RANGE'});
     events.sort((a,b)=>a.end-b.end);scenes.sort((a,b)=>a.end-b.end);
     // A completed Scene owns its source for collection progress. A fully
     // covered interior incident is not an active tail merely because the AI
     // also returned it as deferred. Keep genuinely uncovered evidence and
     // a shared incident that extends to the current source boundary.
-    const covered=new Set();
+    const covered=new Set(),unfinished=new Set(deferred.flatMap(row=>row.messageIds));
     for(const scene of scenes){
-        scene.collectedRanges=collectionRanges(scene.messageIds);
-        for(const id of scene.messageIds)covered.add(id);
+        const ids=fallbackIds.has(scene.id)?scene.messageIds.filter(id=>!unfinished.has(id)):scene.messageIds;
+        scene.collectedRanges=collectionRanges(ids);
+        for(const id of ids)covered.add(id);
     }
     // The last exchange can span two original messages, including a final
     // reply that is also assigned to a completed incident.
@@ -384,7 +383,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     const openIds=new Set(activeDeferred.flatMap(row=>row.messageIds));
     const pending=sourceIds.filter(id=>!covered.has(id));
     return {plan:{events,deferred:activeDeferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
-        scenes,skippedScenes,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
+        scenes,skippedScenes:0,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
         unclassifiedRanges:collectionRanges(pending.filter(id=>!openIds.has(id)))};
 }
 
