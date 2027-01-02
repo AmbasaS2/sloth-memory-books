@@ -41,7 +41,7 @@ const create=book=>{let uid=0;while(Object.hasOwn(book.entries,uid))uid++;return
 const row=(segments,title='The letter')=>({title,complete:true,reason:'Distinct completed incident',segments,
     timeline:'Unknown',scene:'The letter was delivered.',result:'The letter arrived.',keywords:['letter']});
 
-function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
+function harness({sourceTokens=async()=>0,frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
     failUpload=false,failRead=false,legacyDraft=false,invalidUid=false,cancelRange=false,deletionCheck=null,hideAfter=true,keepRecent=0,
     oneTimeRequest='',selectedRange=null,failModel=false,failResultDialog=false,truncated=false,noComplete=false,
     failBook='',sideFailure=false,failOnce=false,foreignNpc=false,retrySide=false,changeBeforeRetry=null,sideEnabled=false,failHide=false,signalController=null,cancelDuringBookRead=false,initial=false,initialEdits=null,allocatorFailure=false,sideDestinationMissing=false,sideTargetFailure=false,summaryReviewResponse=null,missingReviewProfile=false,olderMode="vector",recallModes=null,insertionPositions=null,initialScenes=null,realSide=false,legacySwipeDefaults=false,externalSwipeEdit=false,cancelReview=false,editDuringReview=false,undoEnabled=false,nexusOnly=false}={}) {
@@ -148,7 +148,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
         commitInitialNexusBooks,getMemoryBooksMode:()=> 'sloth',getActiveNexusRoleContext:()=>({character:{}}),
         hasPendingSlothSideRename:()=>false,assertSideRenameReady:()=>{},
         initialCharacterContext:()=>'',collectionProfile:()=>({}),resolveSlothReviewProfile:(_settings,profile)=>missingReviewProfile?null:profile,getAutomaticCheckpointThrough,
-        getSlothAutomaticSettings,automaticCollectionDue,createAutomaticTokenCounter,getTokenCountAsync:async()=>0,automaticReadingRevision:0,automaticReading:null,
+        getSlothAutomaticSettings,automaticCollectionDue,createAutomaticTokenCounter,getTokenCountAsync:sourceTokens,automaticReadingRevision:0,automaticReading:null,
         loadServerWorld:async name=>{bookReads.push(name);preparationEvents.push('read:'+name);if(cancelDuringBookRead)cancelPreparation?.();return clone(books[name]);},
         openSlothCollectionProgress:cancel=>{cancelPreparation=cancel;preparationEvents.push('progress-open');return {update(){},async close(){preparationEvents.push('progress-close');}};},
         splitSlothCollectionSource:async source=>[source],
@@ -1054,7 +1054,7 @@ test('initial range with a tail distinguishes request, response and staging fail
 
 test('second window sees the draft and out-of-bounds references stay within that window',async()=>{
     for(const invalid of [true,false]){
-        const h=harness({initial:true,initialLength:52,selectedRange:[0,51],reply:n=>n===1?
+        const h=harness({sourceTokens:text=>text.split("\n").length*1200,initial:true,initialLength:52,selectedRange:[0,51],reply:n=>n===1?
             {events:[row([0,25])],edits:[{kind:'core',content:'First window fact.'}]}:
             {events:[row([26,invalid?60:51],'Second event')],edits:[]}});
         await h.run({interactiveRange:true,presentResult:true});
@@ -1154,7 +1154,7 @@ test('manual and auto save four Scenes and four independent Nexus changes, hold 
 });
 test('initial and split collections retain independent changes; the next window sees only accepted entries',async()=>{
     for(const split of [false,true]){
-        const h=harness({initial:true,initialLength:split?52:15,reply:n=>n===1?{
+        const h=harness({sourceTokens:text=>text.split("\n").length*1200,initial:true,initialLength:split?52:15,reply:n=>n===1?{
             events:[row([0,2]),row([3,5],'B'),row([6,8],'C'),row([9,split?25:14],'D')],
             edits:[{kind:'core',content:'Core.'},{kind:'continuity',content:'Current.'},
                 {action:'update',uid:45,content:'Unmatched.'},{kind:'lt',title:'One',content:'One.'},{kind:'lt',title:'Two',content:'Two.'}]
@@ -1538,4 +1538,15 @@ test('review validation failure retains the first draft and its original sources
     assert.equal(h.calls,2);
     assert.match(Object.values(h.books.M.entries)[0].content,/The letter was delivered/);
     assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,1]]);
+});
+
+test('short 120-turn collection commits once and Hide respects the retained tail',async()=>{
+    const h=harness({initial:true,initialLength:120,keepRecent:3,sourceTokens:()=>24000,
+        initialScenes:[row([0,59],'Arrival'),row([60,119],'Departure')]});
+    assert.equal((await h.run({presentResult:true})).saved,true);
+    assert.equal(h.calls,1);
+    assert.equal(h.metadataWrites,1);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,119]]);
+    assert.equal(h.chat.filter(m=>m.is_system).length,117);
+    assert.equal(Object.keys(h.books.M.entries).length,2);
 });

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { slothSourceRanges } from './nexusCollectionPolicy.js';
 
-// Bound source independently of the provider's context limit to protect recall quality.
-export const SLOTH_SOURCE_WINDOW_MESSAGES=50;
+// Bound raw source by tokens. The full prompt has a separate model preflight.
 export const SLOTH_SOURCE_WINDOW_TOKENS=60000;
 
 // A token estimate only if the host tokenizer is unavailable. No byte ceiling.
@@ -48,10 +47,7 @@ function createSourceWindowCounter(countSourceTokens,getSourceTokenContext){
 async function planSourceWindows(messages,start,carry,limit,countWindow,signal) {
     const rows=[...carry,...messages.slice(start)], length=rows.length;
     if(length<=carry.length)return [];
-    const cap=Math.min(limit,SLOTH_SOURCE_WINDOW_MESSAGES);
-    const firstCap=Math.min(SLOTH_SOURCE_WINDOW_MESSAGES,cap+carry.length);
     const firstMin=carry.length+1;
-    if(firstMin>firstCap)return [];
     const cache=new Map();
     const count=async (a,b)=>{
         const key=a+':'+b;
@@ -60,14 +56,22 @@ async function planSourceWindows(messages,start,carry,limit,countWindow,signal) 
         cache.set(key,value);
         return value;
     };
-    const fits=async(a,b)=>b-a===1||await count(a,b)<=SLOTH_SOURCE_WINDOW_TOKENS;
+    const fits=async(a,b)=>b-a===1||await count(a,b)<=limit;
     // Find a largest intact prefix/suffix with the existing raw-source ceiling.
     // Oversized single messages retain the existing indivisible-message behavior.
+    let probe=length;
     const fit=async(anchor,max,reverse=false)=>{
         if(!max)return 0;
         const valid=take=>reverse?fits(anchor-take,anchor):fits(anchor,anchor+take);
-        if(await valid(max))return max;
-        let low=1,high=max-1;
+        // Grow probes by token fit. Never tokenize the whole remaining transcript
+        // on every turn of a long multi-window collection.
+        let low=1,high=Math.min(max,probe);
+        while(await valid(high)){
+            low=high;
+            if(high===max)return max;
+            high=Math.min(max,high*2);
+        }
+        high--;
         while(low<high){
             const mid=Math.ceil((low+high)/2);
             if(await valid(mid))low=mid;else high=mid-1;
@@ -75,58 +79,42 @@ async function planSourceWindows(messages,start,carry,limit,countWindow,signal) 
         return low;
     };
     const toTakes=windows=>windows.map(([a,b],i)=>b-a-(i===0?carry.length:0));
-    // Message-balanced fast path. This uses one count per normal window and
-    // never tokenizes the entire multi-window transcript in one request.
-    const minimum=1+Math.ceil(Math.max(0,length-firstCap)/cap);
-    let feasible=[],at=0,valid=true;
-    for(let left=minimum;left>0;left--){
-        const min=Math.max(at===0?firstMin:1,length-at-(left-1)*cap);
-        const max=Math.min(at===0?firstCap:cap,length-at-(left-1));
-        const take=Math.max(min,Math.min(max,Math.ceil((length-at)/left)));
-        const end=at+take;
-        if(take<min||take>max||!await fits(at,end)){valid=false;break;}
-        feasible.push([at,end]);at=end;
-    }
-    // If tokens require more windows, largest feasible prefixes establish
-    // the request count and a safe fallback partition before balancing.
-    if(!valid){
-        feasible=[];at=0;
-        while(at<length){
-            const take=await fit(at,Math.min(at===0?firstCap:cap,length-at));
-            if(at===0&&take<firstMin)return [];
-            feasible.push([at,at+take]);at+=take;
-        }
+    const feasible=[];
+    let at=0;
+    while(at<length){
+        const take=await fit(at,length-at);
+        if(at===0&&take<firstMin)return [];
+        feasible.push([at,at+take]);
+        at+=take;
+        probe=take;
     }
     if(feasible.length<=1)return toTakes(feasible);
     const tokens=[];
     for(const [a,b] of feasible)tokens.push(await count(a,b));
-    const loads=feasible.map(([a,b],i)=>Math.max((b-a)/SLOTH_SOURCE_WINDOW_MESSAGES,tokens[i]/SLOTH_SOURCE_WINDOW_TOKENS));
-    const average=loads.reduce((a,b)=>a+b,0)/loads.length;
-    if(Math.max(...loads)-Math.min(...loads)<=Math.max(1/SLOTH_SOURCE_WINDOW_MESSAGES,average*.1)+1e-9)
-        return toTakes(feasible);
+    const average=tokens.reduce((a,b)=>a+b,0)/tokens.length;
+    if(tokens.every(value=>Math.abs(value-average)<=average*.05))return toTakes(feasible);
     // Reverse greedy bounds tell us how early a cut may be moved while still
     // leaving enough capacity for the remaining number of windows.
     const suffixStarts=[length];
     for(let n=1;n<feasible.length;n++){
         const end=suffixStarts[n-1];
-        suffixStarts.push(end-await fit(end,Math.min(cap,end),true));
+        suffixStarts.push(end-await fit(end,end,true));
     }
     let remainingTokens=tokens.reduce((a,b)=>a+b,0);
     const balanced=[];at=0;
     for(let left=feasible.length;left>0;left--){
         if(left===1){
-            if(length-at>cap||!await fits(at,length))return toTakes(feasible);
+            if(!await fits(at,length))return toTakes(feasible);
             balanced.push([at,length]);break;
         }
-        const max=await fit(at,Math.min(at===0?firstCap:cap,length-at-left+1));
+        const max=await fit(at,length-at-left+1);
         const low=Math.max(at+(at===0?firstMin:1),suffixStarts[left-1]),high=at+max;
         if(low>high)return toTakes(feasible);
         const pressure=async end=>{
             const t=await count(at,end);
             return {
-                here:Math.max((end-at)/SLOTH_SOURCE_WINDOW_MESSAGES,t/SLOTH_SOURCE_WINDOW_TOKENS),
-                later:Math.max((length-end)/(left-1)/SLOTH_SOURCE_WINDOW_MESSAGES,
-                    Math.max(0,remainingTokens-t)/(left-1)/SLOTH_SOURCE_WINDOW_TOKENS),
+                here:t,
+                later:Math.max(0,remainingTokens-t)/(left-1),
                 t,
             };
         };
@@ -171,10 +159,10 @@ export const slothCapacityRejected=(error,phase)=>error?.slothCollectionPhase===
     error.code==='STMB_SLOTH_INPUT_BUDGET';
 const preflightBlocked = error => slothCapacityRejected(error,'Single collection');
 const fitsNothing = ({code,budget}={}) => code==='STMB_SLOTH_INPUT_BUDGET'&&budget?.limit && budget.output >= budget.limit;
-function smaller(count,error) {
+function smaller(tokens,error) {
     const b=error?.budget;
     const fraction=b?.input>0&&b.limit ? (b.limit-b.output-b.reserve)/b.input : 0.5;
-    return Math.max(1,Math.min(count-1,Math.floor(count*Math.min(.8,Math.max(.1,fraction*.85)))));
+    return Math.max(0,Math.min(tokens-1,Math.floor(tokens*Math.min(.8,Math.max(.1,fraction*.85)))));
 }
 const coveredIds = scenes => {
     const covered = new Set();
@@ -193,33 +181,26 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
     verifyOrigin=()=>{},onBatch=()=>{},countSourceTokens,getSourceTokenContext}) {
     const check=()=>{signal?.throwIfAborted();verifyOrigin();};
     check();
-    let rejection;
+    let limit=SLOTH_SOURCE_WINDOW_TOKENS;
     const countWindow=createSourceWindowCounter(countSourceTokens,getSourceTokenContext);
-    let plan=await planSourceWindows(messages,0,[],SLOTH_SOURCE_WINDOW_MESSAGES,countWindow,signal);
+    let plan=await planSourceWindows(messages,0,[],limit,countWindow,signal);
     if(!messages.length||(plan.length===1&&plan[0]===messages.length)){
         try {
             check();
             return await run(messages,initialState,{initial,partialSource,splitContinuation:false});
         } catch (error) {
             if (!preflightBlocked(error)||messages.length<2||fitsNothing(error)) throw error;
-            rejection=error;
+            limit=smaller(await countWindow(messages,0,messages.length,signal),error);
             plan=[];
         }
     }
     check();
-    let cursor=0,limit=rejection?smaller(messages.length,rejection):SLOTH_SOURCE_WINDOW_MESSAGES,state=initialState,carry=[],rounds=0;
+    let cursor=0,state=initialState,carry=[],rounds=0;
     const scenes=[],held=[],changesByUid=new Map(),unclassified=new Set(),parkedOpen=new Set(),earlierCovered=new Set();
     let partialReply=false,inputTokens=0,inputTokensExact=true,reviewFailed=false,skippedScenes=0,skippedNexusEdits=0,sceneProposed=0,nexusProposed=0;
     const sourceIds=messages.map(m=>m.id);
     while(cursor<messages.length) {
         check();
-        // Carried open messages count towards the same per-request ceiling.
-        // If they fill it, retain them as pending rather than forcing completion.
-        if(carry.length>=SLOTH_SOURCE_WINDOW_MESSAGES){
-            for(const m of carry)parkedOpen.add(m.id);
-            carry=[];
-            plan=[];
-        }
         if(!plan.length)plan=await planSourceWindows(messages,cursor,carry,limit,countWindow,signal);
         const take=plan[0]??0;
         if(!take&&carry.length){
@@ -228,7 +209,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
             for(const m of carry)parkedOpen.add(m.id);
             carry=[];
             plan=[];
-            limit=SLOTH_SOURCE_WINDOW_MESSAGES;
+            limit=SLOTH_SOURCE_WINDOW_TOKENS;
             continue;
         }
         const fresh=messages.slice(cursor,cursor+take),window=[...carry,...fresh];
@@ -249,13 +230,18 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
                 break;
             }
             if (!preflightBlocked(error)||fitsNothing(error)) throw error;
-            if(take>1){limit=smaller(take,error);plan=[];continue;}
+            if(take>1){
+                const tokens=await countWindow(window,0,window.length,signal);
+                limit=smaller(Math.min(limit,tokens),error);
+                plan=[];
+                continue;
+            }
             if(carry.length){
                 // A long unresolved incident no longer fits; leave it pending.
                 for(const m of carry)parkedOpen.add(m.id);
                 carry=[];
                 plan=[];
-                limit=SLOTH_SOURCE_WINDOW_MESSAGES;
+                limit=SLOTH_SOURCE_WINDOW_TOKENS;
                 continue;
             }
             throw error;

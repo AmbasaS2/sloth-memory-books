@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectWithAdaptiveSource,reviewSlothDraftGroups,isSlothProviderContextRejection,SLOTH_SOURCE_WINDOW_MESSAGES} from './slothAdaptiveCollection.js';
+import {collectWithAdaptiveSource,reviewSlothDraftGroups,isSlothProviderContextRejection} from './slothAdaptiveCollection.js';
 import {stageWholeSlothNexus,slothSourceRanges} from './nexusCollectionPolicy.js';
 import {prepareWholeSlothScenes} from './slothSingleRecovery.js';
+const countLines=(text)=>text.split('\n').length*1200;
 const msg=(n)=>Array.from({length:n},(_,id)=>({id,mes:'message '+id}));
 const blocked=()=>Object.assign(Error('capacity'),{code:'STMB_SLOTH_INPUT_BUDGET',slothCollectionPhase:'Single collection',budget:{input:90000,output:20000,reserve:10000,limit:100000}});
 const scene=(ids)=>({messageIds:ids,segments:slothSourceRanges(ids),collectedRanges:slothSourceRanges(ids),start:ids[0],end:ids.at(-1)});
@@ -15,7 +16,7 @@ const advance=(state,r)=>{
 };
 test('split collection carries shared source to the next window without retracting completed coverage',async()=>{
  const calls=[];
- const r=await collectWithAdaptiveSource({messages:msg(52),initialState:empty,advance,
+ const r=await collectWithAdaptiveSource({messages:msg(52),countSourceTokens:countLines,initialState:empty,advance,
  run:async rows=>{
   const ids=rows.map(m=>m.id);calls.push(ids);
   const events=[{title:'Incident '+calls.length,complete:true,segments:[[ids[0],ids.at(-1)]],
@@ -46,7 +47,7 @@ test('800 messages are automatically partitioned; original source and Nexus stay
   const ids=window.map(m=>m.id);
   return result(ids,{edits:state.nexus.entries[0]?[{uid:0,content:'Through '+ids.at(-1)}]:[{action:'create',kind:'core',title:'Core Memory',content:'Through '+ids.at(-1)}]});
  }});
- assert.ok(calls[0]<=SLOTH_SOURCE_WINDOW_MESSAGES);assert.ok(paid.length>1);
+ assert.equal(calls[0],800);assert.ok(paid.length>1);
  assert.deepEqual(paid.flatMap(p=>p.ids),rows.map(m=>m.id));assert.equal(paid[0].opts.initial,true);
  assert.equal(paid[0].opts.partialSource,true);assert.equal(paid.at(-1).opts.partialSource,false);
  assert.ok(paid.slice(1).every(p=>p.previous&&p.opts.splitContinuation));
@@ -80,12 +81,12 @@ test('cancel during partition never advances the draft',async()=>{
  run:async()=>{if(n++===0)throw blocked();controller.abort();return result([0]);}}),{name:'AbortError'});
 });
 
-test('860 messages use proactive quality windows even with a very large context',async()=>{
+test('860 short messages fit one request without context pressure',async()=>{
  const rows=msg(860),windows=[];
  const r=await collectWithAdaptiveSource({messages:rows,initialState:empty,advance,run:async window=>{
-   assert.ok(window.length<=50);windows.push(window.map(m=>m.id));return result(window.map(m=>m.id));
+   windows.push(window.map(m=>m.id));return prepareWholeSlothScenes({events:[{scene:'Done',segments:[[0,859]]}]},window.map(m=>m.id));
  }});
- assert.equal(windows.length,18);assert.deepEqual(windows.flat(),rows.map(m=>m.id));assert.deepEqual(r.pendingRanges,[]);
+ assert.equal(windows.length,1);assert.deepEqual(windows.flat(),rows.map(m=>m.id));assert.deepEqual(r.pendingRanges,[]);
 });
 test('long Korean source does not split solely on byte size when context fits',async()=>{
  const rows=msg(30).map(m=>({...m,mes:'긴 메시지 '.repeat(300)})),sizes=[];
@@ -131,7 +132,7 @@ test('provider context recognition excludes paid truncation, auth, throttling an
 });
 test('unclassified isolated turn remains pending and is distinct from open incident',async()=>{
  const rows=msg(860);
- const r=await collectWithAdaptiveSource({messages:rows,initialState:empty,advance,run:async window=>{
+ const r=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countLines,initialState:empty,advance,run:async window=>{
    const ids=window.map(m=>m.id);
    return result(ids.filter(id=>id!==45&&id!==859),{plan:{deferred:ids.includes(859)?[{messageIds:[859]}]:[]}});
  }});
@@ -150,8 +151,8 @@ test('summary review splits only its drafts and uses assigned original messages'
 
 test('a full open window stays pending without losing original source',async()=>{
  const rows=msg(100),calls=[];
- const r=await collectWithAdaptiveSource({messages:rows,initialState:empty,advance,run:async window=>{
-   const ids=window.map(m=>m.id);calls.push(ids);assert.ok(ids.length<=50);
+ const r=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countLines,initialState:empty,advance,run:async window=>{
+   const ids=window.map(m=>m.id);calls.push(ids);assert.ok(countLines(ids.join("\n"))<=60000);
    if(calls.length===1)return result([],{plan:{deferred:[{messageIds:ids}]}});
    return result(ids);
  }});
@@ -162,8 +163,8 @@ test('a full open window stays pending without losing original source',async()=>
 });
 test('balanced source windows replan around carried open messages',async()=>{
  const rows=msg(60),calls=[];
- const r=await collectWithAdaptiveSource({messages:rows,initialState:empty,advance,run:async window=>{
-   const ids=window.map(m=>m.id);calls.push(ids);assert.ok(ids.length<=50);
+ const r=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countLines,initialState:empty,advance,run:async window=>{
+   const ids=window.map(m=>m.id);calls.push(ids);assert.ok(countLines(ids.join("\n"))<=60000);
    if(calls.length===1)return result(ids.slice(0,-5),{plan:{deferred:[{messageIds:ids.slice(-5)}]}});
    return result(ids);
  }});
@@ -171,27 +172,29 @@ test('balanced source windows replan around carried open messages',async()=>{
  assert.deepEqual(r.pendingRanges,[]);
  assert.deepEqual(r.scenes.flatMap(s=>s.messageIds),rows.map(m=>m.id));
 });
-test('50 messages fit in a single request; 51 are partitioned even without context pressure',async()=>{
- for(const count of [50,51,60,80,110]){
+test('message count alone never splits short inputs',async()=>{
+ for(const count of [50,51,60,80,110,300]){
   const rows=msg(count),calls=[];
   await collectWithAdaptiveSource({messages:rows,initialState:empty,advance,run:async window=>{
    const ids=window.map(m=>m.id);calls.push(ids);return result(ids);
   }});
-  assert.deepEqual(calls.map(ids=>ids.length),({50:[50],51:[26,25],60:[30,30],80:[40,40],110:[37,37,36]})[count]);
+  assert.deepEqual(calls.map(ids=>ids.length),[count]);
   assert.deepEqual(calls.flat(),rows.map(m=>m.id));
  }
 });
 
 const weighted=(weights)=>weights.map((w,id)=>({id,mes:String(w)}));
 const countWeights=text=>text.split('\n').reduce((sum,value)=>sum+Number(value),0);
-test('60,000 raw input tokens and 50 messages are independent limits',async()=>{
+test('60,000 raw input tokens is the ceiling regardless of message count',async()=>{
  for(const [weights,expected] of [
   [Array(30).fill(2000),[30]],
   [Array(31).fill(2000),[16,15]],
   [Array(40).fill(2000),[20,20]],
   [Array(50).fill(2000),[25,25]],
   [Array(50).fill(1000),[50]],
-  [Array(51).fill(1000),[26,25]],
+  [Array(51).fill(1000),[51]],
+  [Array(300).fill(200),[300]],
+  [Array(120).fill(1000),[60,60]],
   [Array(110).fill(2000),[27,28,28,27]],
   [[59000,1001,59000],[1,1,1]]
  ]){
@@ -229,7 +232,7 @@ test('normal balanced message windows require one source count each; failed toke
  await collectWithAdaptiveSource({messages:msg(101),countSourceTokens:async()=>{counts++;return 1000;},initialState:empty,advance,run:async window=>{
   calls.push(window.length);return result(window.map(m=>m.id));
  }});
- assert.equal(counts,3);assert.deepEqual(calls,[34,34,33]);
+ assert.equal(counts,1);assert.deepEqual(calls,[101]);
  const rows=msg(31).map(m=>({...m,mes:'가'.repeat(2000)})),fallback=[];
  await collectWithAdaptiveSource({messages:rows,countSourceTokens:async()=>{throw Error('tokenizer unavailable');},initialState:empty,advance,run:async window=>{
   fallback.push(window.length);return result(window.map(m=>m.id));
@@ -240,7 +243,7 @@ test('normal balanced message windows require one source count each; failed toke
 test('uneven message sizes balance token pressure without exceeding either ceiling or adding requests',async()=>{
  const rows=weighted([20000,20000,20000,...Array(30).fill(1000)]),calls=[];
  const r=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countWeights,initialState:empty,advance,run:async window=>{
-   calls.push(window.map(m=>m.id));assert.ok(window.length<=50);
+   calls.push(window.map(m=>m.id));
    assert.ok(countWeights(window.map(m=>m.mes).join('\n'))<=60000);
    return result(window.map(m=>m.id));
  }});
@@ -249,7 +252,7 @@ test('uneven message sizes balance token pressure without exceeding either ceili
 });
 test('provider refusal on a later window leaves earlier work staged but never resends a request',async()=>{
  const attempts=[],staged=[];
- await assert.rejects(collectWithAdaptiveSource({messages:msg(60),initialState:empty,advance:(state,r)=>{
+ await assert.rejects(collectWithAdaptiveSource({messages:msg(60),countSourceTokens:countLines,initialState:empty,advance:(state,r)=>{
    staged.push(r.scenes[0].messageIds);return advance(state,r);
  },run:async window=>{
    attempts.push(window.length);
@@ -267,8 +270,8 @@ test('exact unchanged source counts are reused across replans only for a stable 
    getSourceTokenContext:()=>scenario==='no context'?null:model,
    countSourceTokens:async text=>{
     counts.push(text);
-    if(scenario==='failed count'&&counts.length===2)throw Error('tokenizer unavailable');
-    return 1000;
+    if(scenario==='failed count'&&text.startsWith('message 50\n')&&counts.filter(x=>x.startsWith('message 50\n')).length===1)throw Error('tokenizer unavailable');
+    return countLines(text);
    },
    run:async window=>{
     const ids=window.map(m=>m.id);windows.push(ids);
@@ -282,7 +285,7 @@ test('exact unchanged source counts are reused across replans only for a stable 
   });
   assert.deepEqual(windows.map(w=>w.length),[50,50],scenario);
   assert.deepEqual(windows.flat(),rows.map(m=>m.id),scenario);
-  assert.equal(counts.length,scenario==='stable'?2:3,scenario);
+  assert.equal(counts.filter(x=>x.startsWith('message 50')&&x.endsWith('message 99')).length,scenario==='stable'?1:2,scenario);
   if(scenario==='source changed')assert.match(counts.at(-1),/edited/);
  }
 });
@@ -291,7 +294,7 @@ test('regression: 51 completed turns with scattered shared-open IDs do not leave
  const excluded=new Set([326,351,362,367]);
  const rows=Array.from({length:51},(_,n)=>({id:n+323,mes:'message '+n}));
  const calls=[];
- const r=await collectWithAdaptiveSource({messages:rows,initialState:empty,advance,run:async source=>{
+ const r=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countLines,initialState:empty,advance,run:async source=>{
   const ids=source.map(m=>m.id);calls.push(ids);
   const open=ids.filter(id=>!excluded.has(id));
   const events=[{title:'Completed incident',complete:true,segments:slothSourceRanges(ids),
@@ -305,4 +308,17 @@ test('regression: 51 completed turns with scattered shared-open IDs do not leave
  assert.deepEqual(r.pendingRanges,[]);
  assert.deepEqual(r.openRanges,[[323,325],[327,350],[352,361],[363,366],[368,373]]);
  assert.deepEqual(r.unclassifiedRanges,[]);
+});
+
+test('more than 50 open messages can travel with the next window if tokens fit',async()=>{
+ const rows=weighted(Array(160).fill(400)),calls=[];
+ const r=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countWeights,initialState:empty,advance,run:async window=>{
+   const ids=window.map(m=>m.id);calls.push(ids);
+   if(calls.length===1)return result(ids.slice(0,20),{plan:{deferred:[{messageIds:ids.slice(20)}]}});
+   return result(ids);
+ }});
+ assert.ok(calls[0].length>70);
+ assert.deepEqual(calls[1].slice(0,60),calls[0].slice(20,80));
+ assert.deepEqual(r.pendingRanges,[]);
+ assert.deepEqual(r.scenes.flatMap(s=>s.messageIds),rows.map(m=>m.id));
 });
