@@ -295,19 +295,62 @@ function collectionProviderAnswer(raw,full){
 }
 
 /** Live collection: read one complete response, with syntax-only repairs. */
+// Recover only independent, closed rows from a single collection envelope.
+// A partial reply must never authorize Nexus changes or consume unseen source.
+function recoverWholeRows(answer,error) {
+    const input=collectionAnswer(answer).replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'').trim();
+    if(!/^\{\s*"(?:events|scenes|edits|deferred)"\s*:/i.test(input))throw error;
+    const end=objectEnd(input,0);
+    if(end>0&&input.slice(end).trim())throw error;
+    const rows={events:[],deferred:[]},seen=new Set();
+    let i=1;
+    while(i<input.length){
+        const key=/^\s*"(events|scenes|edits|deferred)"\s*:\s*\[/i.exec(input.slice(i));
+        if(!key)break;
+        const name=key[1].toLowerCase().replace(/^scenes$/,'events');
+        if(seen.has(name))throw error;
+        seen.add(name);
+        const part=readRows(input,i+key[0].length);
+        if(name!=='edits')rows[name]=part.rows;
+        if(part.end<0)break;
+        const comma=/^\s*,/.exec(input.slice(part.end));
+        if(!comma)break;
+        i=part.end+comma[0].length;
+    }
+    const result=normalizeSlothCollectionFormat({...rows,edits:[]});
+    if(!result.events.some(row=>row.complete!==false&&(text(row.scene)||text(row.result))))throw error;
+    return result;
+}
+
 export function parseWholeSlothCollection(raw,phase,full) {
     const answer=collectionProviderAnswer(raw,full);
     if(typeof answer!=='object'&&!String(answer??'').trim())
         throw Object.assign(new Error('AI returned no usable answer text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
-    const value=parseCompleteSlothObject(repairAnswerEnvelope(answer,full),{repairClosedSyntax:true});
-    const events=value.events??value.scenes??value.Events??value.Scenes;
+    let value,partial=false;
+    try{
+        const repaired=repairAnswerEnvelope(answer,full);
+        const input=typeof repaired==='string'?collectionAnswer(repaired).replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'').trim():repaired;
+        if(Array.isArray(input)||typeof input==='string'&&input.startsWith('[')&&input.endsWith(']')){
+            const rows=Array.isArray(input)?input:parseClosedCollectionJson(input);
+            if(rows.length===1&&record(rows[0])&&(rows[0].events||rows[0].scenes))value=rows[0];
+            else if(rows.some(row=>record(row)&&(row.scene||row.summary||row.body)))value={events:rows};
+        }
+        value??=parseCompleteSlothObject(repaired,{repairClosedSyntax:true});
+    }catch(error){
+        if(error instanceof SyntaxError)error.code='STMB_SLOTH_MALFORMED_JSON';
+        value=recoverWholeRows(answer,error);
+        partial=true;
+    }
+    const events=value.events??value.scenes??value.Events??value.Scenes??(value.scene||value.summary?[value]:undefined);
     const edits=value.edits??value.nexusEdits??value.nexus_edits??value.Edits;
     const deferred=value.deferred??value.Deferred??[];
-    const list=v=>record(v)?[v]:v;
-    if(events==null&&edits==null&&value.deferred==null&&value.Deferred==null)throw Object.assign(new Error('The AI response contains no collection fields.'),{code:'STMB_SLOTH_MALFORMED_JSON'});
-    const result=normalizeSlothCollectionFormat({...value,events:list(events??[]),edits:list(edits??[]),deferred:list(deferred)});
-    if(!Array.isArray(result.events)||!Array.isArray(result.edits)||!Array.isArray(result.deferred))
-        throw Object.assign(new Error('The AI response was incomplete or unreadable.'),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    const list=v=>record(v)?[v]:Array.isArray(v)?v:[];
+    const result=normalizeSlothCollectionFormat({events:list(events),edits:list(edits),deferred:list(deferred)});
+    if(!result.events.length&&!result.edits.length&&!result.deferred.length&&
+        ![events,edits,value.deferred,value.Deferred].some(Array.isArray))
+        throw Object.assign(new Error('The AI response contains no collection fields.'),{code:'STMB_SLOTH_MALFORMED_JSON'});
+    result.recoveryUncertain=partial||(!Array.isArray(deferred)&&!record(deferred)&&!!deferred);
+    result.skippedNexusEdits=edits!=null&&!Array.isArray(edits)&&!record(edits)?1:0;
     return result;
 }
 
@@ -340,8 +383,9 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
         throw new Error('Invalid original collection source.');
     const allowed=new Set(sourceIds),events=[],deferred=[],scenes=[];
     const fallbackIds=new Set();
+    let skippedScenes=0;
     const add=(row,index,open)=>{
-        if(!record(row))throw new Error('The AI response was incomplete or unreadable.');
+        if(!record(row)){if(!open)skippedScenes++;return;}
         // The request window is authoritative when the model misnumbers a completed scene.
         const range=sourceFor(row,sourceIds,allowed);
         if(range.invalid&&!open&&row.complete!==false){
@@ -353,7 +397,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
             result:text(row.result),segments:collectionRanges(range.ids),messageIds:range.ids,start:range.ids[0],end:range.ids.at(-1)};
         if(open||row.complete===false){deferred.push({...item,explicitOpen:true});return;}
         const body=text(row.scene)||text(row.result);
-        if(!body)throw Object.assign(new Error('Scene body or outcome is missing or invalid.'),{code:'STMB_SLOTH_SCENE_BODY'});
+        if(!body){skippedScenes++;return;}
         // The AI has already declared this a completed memory. Preserve its
         // supplied prose even if it did not split out a separate Result.
         const result=text(row.result)||'No separate result supplied.';
@@ -365,6 +409,8 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     };
     raw.events.forEach((row,i)=>add(row,i,false));
     (raw.deferred??[]).forEach((row,i)=>add(row,raw.events.length+i,true));
+    if(skippedScenes&&!scenes.length&&!raw.edits?.some(row=>record(row)&&text(row.content??row.text)))
+        throw Object.assign(new Error('No usable Scene body or outcome.'),{code:'STMB_SLOTH_SCENE_BODY'});
     events.sort((a,b)=>a.end-b.end);scenes.sort((a,b)=>a.end-b.end);
     // A completed Scene owns its source for collection progress. A fully
     // covered interior incident is not an active tail merely because the AI
@@ -372,7 +418,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     // a shared incident that extends to the current source boundary.
     const covered=new Set(),unfinished=new Set(deferred.flatMap(row=>row.messageIds));
     for(const scene of scenes){
-        const ids=fallbackIds.has(scene.id)?scene.messageIds.filter(id=>!unfinished.has(id)):scene.messageIds;
+        const ids=raw.recoveryUncertain?[]:fallbackIds.has(scene.id)?scene.messageIds.filter(id=>!unfinished.has(id)):scene.messageIds;
         scene.collectedRanges=collectionRanges(ids);
         for(const id of ids)covered.add(id);
     }
@@ -383,7 +429,7 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     const openIds=new Set(activeDeferred.flatMap(row=>row.messageIds));
     const pending=sourceIds.filter(id=>!covered.has(id));
     return {plan:{events,deferred:activeDeferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
-        scenes,skippedScenes:0,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
+        scenes,skippedScenes,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
         unclassifiedRanges:collectionRanges(pending.filter(id=>!openIds.has(id)))};
 }
 

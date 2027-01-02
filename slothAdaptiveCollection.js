@@ -240,6 +240,13 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
             result=await run(window,state,{initial:initial&&rounds===0,partialSource:partialSource||!last,
                 splitContinuation:rounds>0});
         } catch(error) {
+            check();
+            // Keep preceding drafts on a bad later response. The unread tail stays pending.
+            if(scenes.length&&['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED','STMB_SLOTH_SCENE_BODY'].includes(error?.code)){
+                for(const message of messages.slice(cursor))unclassified.add(message.id);
+                skippedScenes++;
+                break;
+            }
             if (!preflightBlocked(error)||fitsNothing(error)) throw error;
             if(take>1){limit=smaller(take,error);plan=[];continue;}
             if(carry.length){

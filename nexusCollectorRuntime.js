@@ -1663,7 +1663,7 @@ async function runReviewedSlothSidePrompts({ ref, roles, presets, source, profil
     const destinations=preparedDestinations??await prepareSlothSideDestinations(ref,presets,signal,verifyDestinations);
     const {storyKey,allowLegacyInheritance}=prepareSlothSideTargets(ref,roles,presets,destinations,source,verifyDestinations,recovery?.hold);
     if(recovery)presets=presets.filter(p=>!recovery.held.has(p));
-    const targets = new Set();
+    const targets = new Map();
     const messages=source.ids?sourceView(chat).chat:null;
     const compiled = source.ids ? compileScene(createSceneRequest(source.ids[0], source.ids.at(-1)),
         { messageIndices: source.ids, includeHiddenMessages: true, messages }) : null;
@@ -1698,8 +1698,14 @@ async function runReviewedSlothSidePrompts({ ref, roles, presets, source, profil
             for(const draft of proposed){
                 if(draft.target){
                     const key=JSON.stringify([destination.name,draft.target.uid]);
-                    if(targets.has(key))throw new Error(t('Two Side Prompts target the same entry.','sloth_mb_Runtime_TwoSidePromptsTargetTheSameEntry'));
-                    targets.add(key);
+                    if(targets.has(key)){
+                        const error=new Error(t('Two Side Prompts target the same entry.','sloth_mb_Runtime_TwoSidePromptsTargetTheSameEntry'));
+                        if(!recovery)throw error;
+                        recovery.hold(targets.get(key),error,'target');
+                        recovery.hold(preset,error,'target');
+                        continue;
+                    }
+                    targets.set(key,preset);
                 }
                 drafts.push({preset:effectivePreset,draft,destination});
             }

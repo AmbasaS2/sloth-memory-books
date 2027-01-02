@@ -207,8 +207,8 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
             diagnostic.model=full?.model??connection.model;
         }
         // Completed independent preview rows can survive a truncated envelope;
-        // every write-capable or plain-text path still rejects truncation.
-        if(!recoverTranslationPreview&&(workshop||['Single collection','Summary review','Side draft translation','Workshop draft translation'].includes(phase)))assertProviderDidNotTruncate(full,text,true);
+        // collection parsing can retain fully closed scenes from a cut-off reply.
+        if(!recoverTranslationPreview&&!collectionFormatRecovery&&(workshop||['Single collection','Summary review','Side draft translation','Workshop draft translation'].includes(phase)))assertProviderDidNotTruncate(full,text,true);
         if(plainTranslationFallback&&slothOutputLimitSuspected(full,estimate?.output??max))
             throw Object.assign(new Error('The plain translation reached the requested output limit.'),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
         onUsage(full?.usage,phase,estimate);
@@ -813,7 +813,7 @@ export async function composeWholeSlothCollection(options) {
     const {nexus,memory,messages,profile,settings,characterContext='',initial=false,
         partialSource=false,signal=null,verifyOrigin=()=>{},reviewSummaries=false,reviewProfile=profile,
         onRequestMetric=null,onPhase=null,oneTimeRequest='',splitContinuation=false,revisitedOpen=[],claimFormatRetry=()=>true}=options;
-    if(reviewSummaries&&reviewProfile===null)throw new Error('Missing summary review profile.');
+
     const ids=messages.map(m=>m.id);
     const recent=Object.values(memory?.entries||{}).filter(isSlothRecallScene)
         .sort((a,b)=>sceneNumberFromTitle(a.comment)-sceneNumberFromTitle(b.comment))
@@ -887,7 +887,7 @@ export async function composeWholeSlothCollection(options) {
     const raw=await requestWholeSlothCollection(ask,prompt,{signal,verifyOrigin,claimFormatRetry});
     verifyOrigin();
     const result=prepareWholeSlothScenes(raw,ids);
-    if(reviewSummaries&&result.scenes.length){
+    if(reviewSummaries&&reviewProfile!==null&&result.scenes.length)try{
         onPhase?.('Reviewing summaries','sloth_mb_SlothMiniReviewing');
         const reviewAsk=reviewProfile===profile?ask:requester(reviewProfile,settings,signal,true,()=>{},verifyOrigin,onRequestMetric);
         const response=await reviewSlothDraftGroups(result.scenes,messages,(drafts,source)=>reviewAsk([
@@ -920,9 +920,14 @@ export async function composeWholeSlothCollection(options) {
             [scene.content,scene.keywords]=JSON.parse(signature);
         }
         verifyOrigin();
+    }catch(error){
+        signal?.throwIfAborted();
+        verifyOrigin();
+        if(error?.name==='AbortError'||/ORIGIN_CHANGED|COVERAGE_CHANGED|CONFLICT/.test(error?.code??''))throw error;
+        console.warn('[Memory Books] Summary review unavailable. Keeping original scenes.');
     }
     if(inputTokens===null)try{const count=await getTokenCountAsync(prompt);if(Number.isFinite(count)&&count>=0)inputTokens=count;}catch{}
-    return {...result,edits:raw.edits,skippedNexusEdits:0,reviewFailed:false,inputTokens,inputTokensExact,
+    return {...result,edits:raw.edits,skippedNexusEdits:raw.skippedNexusEdits??0,reviewFailed:false,inputTokens,inputTokensExact,
         collectionProposals:{scenes:result.scenes.length,nexusEdits:raw.edits.length}};
 }
 
