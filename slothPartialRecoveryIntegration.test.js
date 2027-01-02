@@ -41,7 +41,7 @@ const create=book=>{let uid=0;while(Object.hasOwn(book.entries,uid))uid++;return
 const row=(segments,title='The letter')=>({title,complete:true,reason:'Distinct completed incident',segments,
     timeline:'Unknown',scene:'The letter was delivered.',result:'The letter arrived.',keywords:['letter']});
 
-function harness({sourceTokens=async()=>0,frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
+function harness({finish=()=>undefined,sourceTokens=async()=>0,frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength=15,reply=null,openTail=false,brokenScene=false,editOnResponse=false,editAfterBookCommit=false,extraHidden=false,
     failUpload=false,failRead=false,legacyDraft=false,invalidUid=false,cancelRange=false,deletionCheck=null,hideAfter=true,keepRecent=0,
     oneTimeRequest='',selectedRange=null,failModel=false,failResultDialog=false,truncated=false,noComplete=false,
     failBook='',sideFailure=false,failOnce=false,foreignNpc=false,retrySide=false,changeBeforeRetry=null,sideEnabled=false,failHide=false,signalController=null,cancelDuringBookRead=false,initial=false,initialEdits=null,allocatorFailure=false,sideDestinationMissing=false,sideTargetFailure=false,summaryReviewResponse=null,missingReviewProfile=false,olderMode="vector",recallModes=null,insertionPositions=null,initialScenes=null,realSide=false,legacySwipeDefaults=false,externalSwipeEdit=false,cancelReview=false,editDuringReview=false,undoEnabled=false,nexusOnly=false}={}) {
@@ -110,7 +110,7 @@ function harness({sourceTokens=async()=>0,frame=raw=>raw,formatRecovery=false,on
             if(phase==='Single collection')onPhase?.('Processing response','sloth_mb_SlothMiniProcessingResponse');
             if(phase==='Summary review')return summaryReviewResponse;
             const raw=JSON.stringify(reply?reply(calls):response);
-            try{return parse(frame(truncated?raw.slice(0,-2):raw,calls),phase);}
+            try{return parse(frame(truncated?raw.slice(0,-2):raw,calls),phase,{choices:[{finish_reason:finish(calls)}]});}
             catch(error){
                 if(formatRecovery&&error.code==='STMB_SLOTH_MALFORMED_JSON')error.slothCollectionFormatRetry=true;
                 throw error;
@@ -1549,4 +1549,71 @@ test('short 120-turn collection commits once and Hide respects the retained tail
     assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,119]]);
     assert.equal(h.chat.filter(m=>m.is_system).length,117);
     assert.equal(Object.keys(h.books.M.entries).length,2);
+});
+
+const cutReply=(...rows)=>'{"events":['+rows.map(item=>JSON.stringify(item)).join(',')+',{"scene":"cut';
+test('output cap continues on sparse missing IDs only, with a single save and reversible Hide',async()=>{
+    for(const hideAfter of [false,true]){
+        const h=harness({hideAfter,keepRecent:2,undoEnabled:true,finish:n=>n===1?'length':'stop',
+            frame:(raw,n)=>n===1?cutReply(row([0,1]),row([4,5],'Next')):raw,
+            reply:()=>({events:[row([[2,3],[6,7]],'Gaps')],edits:[]})});
+        h.appendTurns(6);
+        const saved=await h.run({presentResult:true});
+        assert.equal(saved.saved,true,JSON.stringify(h.results));
+        assert.equal(h.calls,2);
+        assert.equal(h.metadataWrites,1);
+        assert.equal(Object.keys(h.books.M.entries).length,3);
+        assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,7]]);
+        assert.doesNotMatch(h.prompts[1],/Original [0145]/);
+        for(const i of [2,3,6,7])assert.ok(h.prompts[1].includes('Original '+i));
+        assert.deepEqual(h.chat.map(m=>m.is_system),h.chat.map((_,i)=>hideAfter&&i<6));
+        h.reloadSavedState();
+        assert.equal((await h.undo()).saved,true);
+        assert.ok(h.chat.every(m=>!m.is_system));
+        assert.equal(Object.keys(h.books.M.entries).length,0);
+    }
+});
+test('automatic output continuation retains the open tail and does not re-send prior saves',async()=>{
+    const h=harness({finish:n=>n<3?'max_tokens':'stop',frame:(raw,n)=>n===1?cutReply(row([0,1])):n===2?cutReply(row([2,3],'Middle')):raw,
+        reply:n=>({events:n===3?[row([4,4],'Last'),{complete:false,segments:[[5,5]]}]:[row([5,6],'Resolved')],edits:[]})});
+    h.appendTurns(4);
+    assert.equal((await h.runAutomatic()).saved,true);
+    assert.equal(h.calls,3);
+    assert.doesNotMatch(h.prompts[2],/Original [0-3]/);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,4]]);
+    assert.deepEqual(h.markers.slothCollection.openRanges,[[5,5]]);
+    assert.deepEqual(h.chat.map(m=>m.is_system),[true,true,true,true,true,false]);
+    h.reloadSavedState();
+    h.appendTurns(1);
+    assert.equal((await h.runAutomatic()).saved,true);
+    assert.match(h.prompts[3],/Original 5/);
+    assert.doesNotMatch(h.prompts[3],/Original [0-4]/);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,6]]);
+});
+test('output continuation cannot infer completion for unverified references or commit on cancel',async()=>{
+    const unknown=harness({finish:()=> 'length',frame:()=>cutReply(row([0,90]))});
+    assert.equal((await unknown.run()).saved,true);
+    assert.equal(unknown.calls,1);
+    assert.deepEqual(unknown.markers.slothCollection.savedRanges,[]);
+    assert.ok(unknown.chat.every(m=>!m.is_system));
+    const cancel=harness({cancelReview:true,finish:n=>n===1?'length':'stop',frame:(raw,n)=>n===1?cutReply(row([0,0])):raw,
+        reply:()=>({events:[row([1,1])],edits:[]})});
+    assert.equal((await cancel.run({presentResult:true})).saved,false);
+    assert.equal(cancel.calls,2);
+    assert.equal(cancel.bookWrites+cancel.metadataWrites,0);
+    assert.ok(cancel.chat.every(m=>!m.is_system));
+});
+
+test('51 turns with an output cutoff at 35 send only 36 through 50 on continuation',async()=>{
+ const h=harness({initial:true,initialLength:51,finish:n=>n===1?'length':'stop',
+  frame:(raw,n)=>n===1?cutReply(row([0,20],'Start'),row([21,35],'Middle')):raw,
+  reply:()=>({events:[row([36,50],'End')],edits:[{kind:'core',content:'New core.'}]})});
+ assert.equal((await h.run({presentResult:true})).saved,true);
+ assert.equal(h.calls,2);
+ assert.deepEqual([...h.prompts[1].matchAll(/Original (\d+)/g)].map(m=>Number(m[1])),Array.from({length:15},(_,i)=>36+i));
+ assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,50]]);
+ assert.equal(h.metadataWrites,1);
+ assert.ok(h.chat.every(m=>m.is_system));
+ assert.equal(Object.keys(h.books.M.entries).length,3);
+ assert.equal(h.books.N.entries[0].content,'New core.');
 });

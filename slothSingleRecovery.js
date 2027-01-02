@@ -352,7 +352,8 @@ export function parseWholeSlothCollection(raw,phase,full) {
         ![events,edits,value.deferred,value.Deferred].some(Array.isArray))
         throw Object.assign(new Error('The AI response contains no collection fields.'),{code:'STMB_SLOTH_MALFORMED_JSON'});
     const finish=full?.choices?.[0]?.finish_reason??full?.finish_reason??full?.stop_reason??'';
-    result.partialReply=partial||full?.truncated===true||/length|max_tokens|max_output/i.test(finish);
+    result.outputLimited=full?.truncated===true||/length|max_tokens|max_output/i.test(finish);
+    result.partialReply=partial||result.outputLimited;
     result.recoveryUncertain=!Array.isArray(deferred)&&!record(deferred)&&!!deferred;
     result.skippedNexusEdits=edits!=null&&!Array.isArray(edits)&&!record(edits)?1:0;
     return result;
@@ -437,7 +438,9 @@ export function prepareWholeSlothScenes(raw,sourceIds) {
     const openIds=new Set(activeDeferred.flatMap(row=>row.messageIds));
     const pending=sourceIds.filter(id=>!covered.has(id));
     return {plan:{events,deferred:activeDeferred,sourceIds,start:sourceIds[0],end:sourceIds.at(-1),fullyCollected:!pending.length},
-        scenes,skippedScenes,partialReply:!!raw.partialReply,pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
+        scenes,skippedScenes,partialReply:!!raw.partialReply,
+        ...(raw.outputLimited?{outputLimited:true,uncertainSources:!!(fallbackIds.size||raw.recoveryUncertain)}:{}),
+        pendingRanges:collectionRanges(pending),openRanges:collectionRanges([...openIds]),
         unclassifiedRanges:collectionRanges(pending.filter(id=>!openIds.has(id)))};
 }
 

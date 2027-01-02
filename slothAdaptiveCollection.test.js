@@ -322,3 +322,46 @@ test('more than 50 open messages can travel with the next window if tokens fit',
  assert.deepEqual(r.pendingRanges,[]);
  assert.deepEqual(r.scenes.flatMap(s=>s.messageIds),rows.map(m=>m.id));
 });
+
+test('a confirmed zero-row output cutoff reduces token windows once without replaying a saved prefix',async()=>{
+ const rows=weighted(Array(8).fill(1000)), calls=[];
+ const truncated=()=>Object.assign(Error('cut'),{code:'STMB_SLOTH_OUTPUT_TRUNCATED'});
+ const collected=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countWeights,advance,initialState:empty,
+  run:async window=>{
+   const ids=window.map(m=>m.id); calls.push(ids);
+   if(calls.length===1)return result([0,1],{outputLimited:true,partialReply:true});
+   if(calls.length===2)throw truncated();
+   return result(ids);
+  }});
+ assert.deepEqual(calls.map(ids=>ids.length),[8,6,3,3]);
+ assert.deepEqual(calls.slice(2).flat(),[2,3,4,5,6,7]);
+ assert.deepEqual(collected.pendingRanges,[]);
+ let attempts=0;
+ await assert.rejects(collectWithAdaptiveSource({messages:rows,countSourceTokens:countWeights,advance,initialState:empty,
+  run:async()=>{attempts++;throw truncated();}}),{code:'STMB_SLOTH_OUTPUT_TRUNCATED'});
+ assert.equal(attempts,2);
+});
+test('cutoff inside a token-split window continues only gaps before later untouched windows',async()=>{
+ const rows=weighted(Array(120).fill(1000)),calls=[];
+ const collected=await collectWithAdaptiveSource({messages:rows,countSourceTokens:countWeights,advance,initialState:empty,
+  run:async window=>{
+   const ids=window.map(m=>m.id);calls.push(ids);
+   return calls.length===1?result(ids.filter(id=>id%2===0),{outputLimited:true,partialReply:true}):result(ids);
+  }});
+ assert.deepEqual(calls.map(ids=>ids.length),[60,30,60]);
+ assert.ok(calls[1].every(id=>id%2===1));
+ assert.deepEqual(collected.scenes.flatMap(s=>s.messageIds).sort((a,b)=>a-b),rows.map(m=>m.id));
+ assert.deepEqual(collected.pendingRanges,[]);
+});
+test('failed continuation leaves the missing tail pending and does not start another request',async()=>{
+ for(const code of ['STMB_PROVIDER_REQUEST_FAILED','STMB_SLOTH_MALFORMED_JSON']){
+  let attempts=0;
+  const out=await collectWithAdaptiveSource({messages:msg(51),advance,initialState:empty,run:async window=>{
+   if(attempts++)throw Object.assign(Error('failed'),{code});
+   return result(window.slice(0,36).map(m=>m.id),{outputLimited:true,partialReply:true});
+  }});
+  assert.equal(attempts,2);
+  assert.deepEqual(out.pendingRanges,[[36,50]]);
+  assert.deepEqual(out.scenes[0].collectedRanges,[[0,35]]);
+ }
+});

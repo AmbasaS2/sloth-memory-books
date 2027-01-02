@@ -172,8 +172,8 @@ const coveredIds = scenes => {
 };
 
 /**
- * Only a local preflight block permits smaller windows. A provider rejection
- * has already crossed the dispatch boundary and must reach the user.
+ * A local preflight can reduce token windows. A confirmed output cutoff can
+ * continue on uncollected IDs. Provider refusals never trigger paid retries.
  * Each successful window stages its own Nexus changes against the preceding in-memory draft.
  * No caller-visible writes occur here; the ordinary approval/commit still owns all persistence.
  */
@@ -184,17 +184,9 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
     let limit=SLOTH_SOURCE_WINDOW_TOKENS;
     const countWindow=createSourceWindowCounter(countSourceTokens,getSourceTokenContext);
     let plan=await planSourceWindows(messages,0,[],limit,countWindow,signal);
-    if(!messages.length||(plan.length===1&&plan[0]===messages.length)){
-        try {
-            check();
-            return await run(messages,initialState,{initial,partialSource,splitContinuation:false});
-        } catch (error) {
-            if (!preflightBlocked(error)||messages.length<2||fitsNothing(error)) throw error;
-            limit=smaller(await countWindow(messages,0,messages.length,signal),error);
-            plan=[];
-        }
-    }
-    check();
+    if(!messages.length)return run(messages,initialState,{initial,partialSource,splitContinuation:false});
+    let direct=plan.length===1,shrankAfterCut=false;
+    const resuming=new Set(),resumingOpen=new Set();
     let cursor=0,state=initialState,carry=[],rounds=0;
     const scenes=[],held=[],changesByUid=new Map(),unclassified=new Set(),parkedOpen=new Set(),earlierCovered=new Set();
     let partialReply=false,inputTokens=0,inputTokensExact=true,reviewFailed=false,skippedScenes=0,skippedNexusEdits=0,sceneProposed=0,nexusProposed=0;
@@ -215,15 +207,36 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
         const fresh=messages.slice(cursor,cursor+take),window=[...carry,...fresh];
         const last=cursor+take===messages.length;
         check();
-        onBatch({start:window[0].id,end:window.at(-1).id,done:cursor,total:messages.length});
+        if(!direct)onBatch({start:window[0].id,end:window.at(-1).id,
+            done:sourceIds.length-messages.length+cursor,total:sourceIds.length});
         let result;
         try {
             result=await run(window,state,{initial:initial&&rounds===0,partialSource:partialSource||!last,
                 splitContinuation:rounds>0});
         } catch(error) {
+            if(signal?.aborted||error?.name==='AbortError')throw error;
             check();
+            direct=false;
+            // With no closed row there is no safe checkpoint. Try a smaller
+            // token window once, and never repeat the same paid input.
+            if(error?.code==='STMB_SLOTH_OUTPUT_TRUNCATED'&&!shrankAfterCut&&take>1){
+                const tokens=await countWindow(window,0,window.length,signal);
+                const reduced=Math.floor(Math.min(limit,tokens)/2);
+                if(reduced<tokens){
+                    const split=await planSourceWindows(window,0,[],reduced,countWindow,signal);
+                    if(split.length>1&&split[0]>carry.length){
+                        split[0]-=carry.length;
+                        plan=[...split,...plan.slice(1)];
+                        shrankAfterCut=true;
+                        continue;
+                    }
+                }
+            }
             // Keep preceding drafts on a bad later response. The unread tail stays pending.
-            if(scenes.length&&['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED','STMB_SLOTH_SCENE_BODY'].includes(error?.code)){
+            const continuationFailed=window.some(m=>resuming.has(m.id))&&
+                (error?.cause?.code==='STMB_PROVIDER_REQUEST_FAILED'||error?.code==='STMB_SLOTH_PROVIDER_CONTEXT'||
+                 error?.code==='STMB_PROVIDER_REQUEST_FAILED'||Number.isInteger(error?.status));
+            if(scenes.length&&(continuationFailed||['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_OUTPUT_TRUNCATED','STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED','STMB_SLOTH_SCENE_BODY'].includes(error?.code))){
                 for(const message of messages.slice(cursor))unclassified.add(message.id);
                 partialReply=true;
                 skippedScenes++;
@@ -247,6 +260,7 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
             throw error;
         }
         check();
+        if(direct&&!result.outputLimited)return result;
         // Carry forward explicitly open incidents, plus earlier open source not yet covered.
         // Ordinary omitted source remains pending and is never falsely marked collected.
         const covered=coveredIds(result.scenes);
@@ -257,12 +271,22 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
             const active=ids.some(id=>id>=boundary||!covered.has(id)&&!earlierCovered.has(id));
             for(const id of ids)(active?open:retiredOpen).add(id);
         }
+        // Only a provider cutoff can resume this window. A complete response
+        // with genuinely deferred incidents must not re-request those by itself.
+        const progress=[...covered].some(id=>!earlierCovered.has(id));
+        const remainder=result.outputLimited&&!result.uncertainSources&&progress
+            ?window.filter(m=>!covered.has(m.id)&&!earlierCovered.has(m.id)):[];
+        const resume=remainder.some(m=>!open.has(m.id));
+        if(direct&&!resume)return result;
+        direct=false;
+        if(progress)shrankAfterCut=false;
         const assigned=new Set([...covered,...open,...result.scenes.flatMap(scene=>scene.messageIds??[])]);
         for(const m of window){
             if(assigned.has(m.id))unclassified.delete(m.id);
             else unclassified.add(m.id);
         }
-        const priorCarry=new Set(carry.map(m=>m.id));
+        const priorCarry=new Set([...carry.map(m=>m.id),...resumingOpen]);
+        for(const m of window){resuming.delete(m.id);resumingOpen.delete(m.id);}
         const nextCarry=window.filter(m=>open.has(m.id)||(priorCarry.has(m.id)&&!covered.has(m.id)&&!retiredOpen.has(m.id)));
         for(const id of covered)earlierCovered.add(id);
         const staged=advance(state,result);
@@ -282,15 +306,29 @@ export async function collectWithAdaptiveSource({messages,initial,partialSource,
         skippedNexusEdits+=result.skippedNexusEdits??0;
         sceneProposed+=result.collectionProposals?.scenes??result.scenes.length;
         nexusProposed+=result.collectionProposals?.nexusEdits??result.edits.length;
-        cursor+=take;rounds++;
+        rounds++;
         plan.shift();
+        if(resume){
+            // Requeue exact gaps ahead of untouched windows. Never modify the
+            // caller's source array or send already completed IDs a second time.
+            for(const m of nextCarry)if(earlierCovered.has(m.id))parkedOpen.add(m.id);
+            for(const m of remainder){
+                resuming.add(m.id);
+                if(open.has(m.id)||priorCarry.has(m.id))resumingOpen.add(m.id);
+            }
+            messages=[...messages.slice(0,cursor),...remainder,...messages.slice(cursor+take)];
+            plan.unshift(remainder.length);
+            carry=[];
+            continue;
+        }
+        cursor+=take;
         if(carry.length)plan=[];
     }
     check();
     // A parked incident did not fit into a later window and could not be
     // reconsidered safely. Preserve it rather than assuming completion.
     const covered=earlierCovered;
-    const openIds=new Set([...carry.map(m=>m.id),...parkedOpen]);
+    const openIds=new Set([...carry.map(m=>m.id),...parkedOpen,...resumingOpen]);
     const openRanges=slothSourceRanges([...openIds].sort((a,b)=>a-b));
     scenes.sort((a,b)=>a.end-b.end||a.start-b.start);
     const changes=[...changesByUid.values()].filter(c=>c.action==='create'||c.before!==c.after);
