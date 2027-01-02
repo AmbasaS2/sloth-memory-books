@@ -330,10 +330,12 @@ export function parseWholeSlothCollection(raw,phase,full) {
     try{
         const repaired=repairAnswerEnvelope(answer,full);
         const input=typeof repaired==='string'?collectionAnswer(repaired).replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'').trim():repaired;
-        if(Array.isArray(input)||typeof input==='string'&&input.startsWith('[')&&input.endsWith(']')){
+        // Prose such as [Answer] {...} [done] is not an array of scenes.
+        // Only accept a direct array of rows, never nested collection envelopes.
+        if(Array.isArray(input)||typeof input==='string'&&/^\[\s*\{/.test(input)&&input.endsWith(']')){
             const rows=Array.isArray(input)?input:parseClosedCollectionJson(input);
-            if(rows.length===1&&record(rows[0])&&(rows[0].events||rows[0].scenes))value=rows[0];
-            else if(rows.some(row=>record(row)&&(row.scene||row.summary||row.body)))value={events:rows};
+            if(rows.every(row=>record(row)&&!('events' in row||'scenes' in row||'edits' in row))&&
+                rows.some(row=>text(row.scene)||text(row.summary)||text(row.body)))value={events:rows};
         }
         value??=parseCompleteSlothObject(repaired,{repairClosedSyntax:true});
     }catch(error){

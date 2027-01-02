@@ -1,4 +1,4 @@
-import { renderPromptBlocks, hasCustomPromptBlockOrder } from './promptBlockOrder.js';
+import { SCENE_TITLE_RULE, renderPromptBlocks, hasCustomPromptBlockOrder } from './promptBlockOrder.js';
 import {normalizeWorkshopSceneBody} from './nexusSceneRotation.js';
 import test from 'node:test';
 import {slothEditSignature,parseCompleteSlothObject} from './slothSingleRecovery.js';
@@ -191,7 +191,7 @@ test('a readable long Scene is returned for review without an automatic retry', 
     const requests=[];
     const compose=vm.runInNewContext(source.slice(sceneStart,sceneEnd)+'\ncomposeSlothScene',{
         getSlothMaxResponseTokens,normalizeWorkshopSceneBody,SLOTH_SCENE_OUTPUT_CONTRACT:'Required shape',getActiveSlothSummaryPreset:()=>({text:'Writing guidance'}),oai_settings:{},
-        SCENE_KEYWORD_GUIDANCE:'Keywords',compact:JSON.stringify,
+        SCENE_TITLE_RULE,SCENE_KEYWORD_GUIDANCE:'Keywords',compact:JSON.stringify,
         requester:()=>async prompt=>{requests.push(prompt);return {content,keywords:['bell','gate']};},
     });
     const event={id:'test',messageIds:[2],segments:[[2,2]],title:'The letter',result:'She handed it over.'};

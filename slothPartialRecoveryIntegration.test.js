@@ -1,6 +1,6 @@
 import {ignoresSlothBookCoverage,isVerifiedEmptySlothMemory} from './slothCollectionReset.js';
 import {sourceView,sourceState,recoverJournal,linkSources} from './slothSources.js';
-import { renderPromptBlocks } from './promptBlockOrder.js';
+import { SCENE_TITLE_RULE, renderPromptBlocks } from './promptBlockOrder.js';
 import {createCollectionPreviewCache} from './collectionCompanions.js';
 // Copyright (C) 2026 AmbasaS2
 // SPDX-License-Identifier: AGPL-3.0-only
@@ -99,7 +99,7 @@ function harness({frame=raw=>raw,formatRecovery=false,onSaved=null,initialLength
     ].join('\n'),{
         ...recovery,describeNexusCollectionEntry,isCompletedSceneEntry,sceneNumberFromTitle,isSlothRecallScene,reviewSlothDraftGroups,
         DEFAULT_SLOTH_COLLECTION_PROMPTS:{plan:'Plan'},getActiveSlothSummaryPreset:()=>({text:'Summary'}),
-        compact:JSON.stringify,renderPromptBlocks,
+        compact:JSON.stringify,renderPromptBlocks,SCENE_TITLE_RULE,
         requester:(_p,_s,_sig,_single,_usage,_verify,onRequestMetric,onPhase)=>async(prompt,phase,parse)=>{
             prompts.push(prompt);
             onRequestMetric?.(makeSlothRequestMetric({phase:phase==='Summary review'?'review':'collection',status:failModel?'failed':'response',model:'mock-model',full:{choices:[{finish_reason:'stop'}],usage:{prompt_tokens:123,completion_tokens:20}},durationMs:50}));
@@ -434,8 +434,8 @@ test('conflicting or nested truncated collection answers cannot write or hide',a
     }
 });
 
-test('malformed or truncated response and invalid range each fail before the first book write',async()=>{
-    for(const settings of [{truncated:true},{brokenScene:true}]){
+test('unrecoverable responses fail before the first book write',async()=>{
+    for(const settings of [{frame:()=>'{"events":[{"scene":"cut'},{frame:()=>'{"events":['}]){
         const h=harness(settings);const original=clone(h.books);
         const result=await h.run({presentResult:true});
         assert.equal(result.saved,false);assert.equal(h.results[0].status,'failed');
@@ -586,12 +586,13 @@ test('whole-body Nexus updates preserve UID, recall and title and permit duplica
     assert.equal(stageWholeSlothNexus(original,[{uid:1,content:'After.'},{uid:99,content:'Bad target.'}],create).held[0].reason,'Target');
     assert.equal(original.entries[1].content,'Before.');
 });
-test('live parser never salvages a truncated response, but accepts complete fenced JSON',()=>{
+test('live parser keeps closed rows and rejects incomplete prose or nested answers',()=>{
     const body=JSON.stringify({events:[row([0,1])],edits:[]});
     assert.equal(recovery.parseWholeSlothCollection('Here is the result:\n\x60\x60\x60json\n'+body+'\n\x60\x60\x60').events.length,1);
-    assert.throws(()=>recovery.parseWholeSlothCollection(body.slice(0,-1)),/incomplete|unreadable/i);
+    assert.equal(recovery.parseWholeSlothCollection(body.slice(0,-1)).partialReply,true);
+    assert.throws(()=>recovery.parseWholeSlothCollection('{"events":[{"scene":"cut'),/incomplete|unreadable/i);
     assert.throws(()=>recovery.parseWholeSlothCollection('{"wrapper":'+body),/incomplete|unreadable/i);
-    assert.throws(()=>recovery.prepareWholeSlothScenes({events:[row([0,2])]},[0,1]),/range/i);
+    assert.deepEqual(recovery.prepareWholeSlothScenes({events:[row([0,2])]},[0,1]).scenes[0].messageIds,[0,1]);
 });
 test('mixed creation writes all staged books and existing originals are restored if later linking fails',async()=>{
     const before={entries:{0:{uid:0,content:'before'}}},after={entries:{0:{uid:0,content:'after'}}};
@@ -1022,9 +1023,8 @@ test('initial range with a tail distinguishes request, response and staging fail
     const collect={interactiveRange:true,presentResult:true};
     for(const [extra,phase,code] of [
         [{failModel:true},'request','STMB_PROVIDER_REQUEST_FAILED'],
-        [{truncated:true},'response','STMB_SLOTH_MALFORMED_JSON'],
-        [{initialScenes:[row([0,48])]},'response','STMB_SLOTH_SOURCE_RANGE'],
-        [{initialScenes:[{segments:[0,45],complete:true}]},'response','STMB_SLOTH_SCENE_BODY'],
+        [{frame:()=>'{"events":['},'response','STMB_SLOTH_MALFORMED_JSON'],
+        [{initialEdits:[],initialScenes:[{segments:[0,45],complete:true}]},'response','STMB_SLOTH_SCENE_BODY'],
         [{allocatorFailure:true},'stage','STMB_SLOTH_ENTRY_ALLOCATION'],
     ]){
         const h=harness({...options,...extra});
@@ -1052,7 +1052,7 @@ test('initial range with a tail distinguishes request, response and staging fail
     assert.equal(h.chat.filter(m=>m.is_system).length,46);
 });
 
-test('second window sees the draft and cannot leave the first window on disk after rejection',async()=>{
+test('second window sees the draft and out-of-bounds references stay within that window',async()=>{
     for(const invalid of [true,false]){
         const h=harness({initial:true,initialLength:52,selectedRange:[0,51],reply:n=>n===1?
             {events:[row([0,25])],edits:[{kind:'core',content:'First window fact.'}]}:
@@ -1060,10 +1060,11 @@ test('second window sees the draft and cannot leave the first window on disk aft
         await h.run({interactiveRange:true,presentResult:true});
         assert.equal(h.calls,2);
         assert.match(h.prompts[1],/First window fact/);
-        assert.equal(h.stats[0].stagedBatches,invalid?1:2);
-        assert.equal(h.stats[0].status,invalid?'failed':'saved');
-        assert.equal(h.bookWrites,invalid?0:2);assert.equal(h.metadataWrites,invalid?0:1);
-        assert.equal(h.chat.filter(m=>m.is_system).length,invalid?0:52);
+        assert.equal(h.stats[0].stagedBatches,2);
+        assert.equal(h.stats[0].status,'saved');
+        assert.equal(h.bookWrites,2);assert.equal(h.metadataWrites,1);
+        assert.equal(h.chat.filter(m=>m.is_system).length,52);
+        assert.deepEqual(Object.values(h.books.M.entries).map(e=>e.STMB_sourceRanges),[[[0,25]],[[26,51]]]);
     }
 });
 
@@ -1426,14 +1427,14 @@ for(const [seed,target,olderMode] of [[0x5eed,1200,'vector'],[0x412,3000,'keywor
 }
 
 test('collection format recovery reaches normal review and save after a normally ended malformed first reply',async()=>{
-    const h=harness({formatRecovery:true,frame:(raw,call)=>call===1?raw.slice(0,-2):raw});
+    const h=harness({formatRecovery:true,frame:(raw,call)=>call===1?'{"events":[':raw});
     const r=await h.run({presentResult:true});
     assert.equal(r.saved,true);
     assert.equal(h.calls,2);
     assert.match(h.prompts[1],/FORMAT CORRECTION:/);
     assert.equal(h.metadataWrites,1);
     assert.ok(h.chat.every(m=>m.is_system));
-    const failed=harness({formatRecovery:true,frame:raw=>raw.slice(0,-2)}),before=clone(failed.books);
+    const failed=harness({formatRecovery:true,frame:()=>'{'}),before=clone(failed.books);
     assert.equal((await failed.run({presentResult:true})).saved,false);
     assert.equal(failed.calls,2);
     assert.equal(failed.bookWrites,0);
@@ -1514,4 +1515,27 @@ test('selecting an archive does not opt earlier or hidden source into the reques
     h.reloadSavedState();
     assert.equal((await h.run({range:[0,0]})).reason,'no-source');
     assert.equal(h.calls,1);
+});
+
+test('cut-off collection advances only closed rows and a second run excludes them even with Hide off',async()=>{
+    for(const hideAfter of [false,true]){
+        const h=harness({hideAfter,frame:(raw,n)=>n===1?'{"events":['+JSON.stringify(row([0,1]))+',{"scene":"cut':raw});
+        h.appendTurns(2);
+        assert.equal((await h.run()).saved,true);
+        assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,1]]);
+        assert.deepEqual(h.chat.map(m=>m.is_system),[hideAfter,hideAfter,false,false]);
+        h.reloadSavedState();
+        h.nextCollection({events:[row([2,3],'Next')],edits:[]});
+        assert.equal((await h.run()).saved,true);
+        assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,3]]);
+        assert.equal(Object.keys(h.books.M.entries).length,2);
+        assert.doesNotMatch(h.prompts[1],/Original [01]/);
+    }
+});
+test('review validation failure retains the first draft and its original sources',async()=>{
+    const h=harness({summaryReviewResponse:{repairs:[{id:'missing',scene:'Wrong'}]}});
+    assert.equal((await h.run()).saved,true);
+    assert.equal(h.calls,2);
+    assert.match(Object.values(h.books.M.entries)[0].content,/The letter was delivered/);
+    assert.deepEqual(h.markers.slothCollection.savedRanges,[[0,1]]);
 });

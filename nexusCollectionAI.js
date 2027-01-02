@@ -223,6 +223,7 @@ function requester(profile,settings,signal,singleAttempt=false,onUsage=()=>{},ve
             if(!recoverTranslationPreview&&!plainTranslationFallback&&!collectionFormatRecovery&&(typeof text!=='string'||!text.trim()))throw Object.assign(new Error('AI returned no usable text.'),{code:'STMB_SLOTH_EMPTY_RESPONSE'});
             return recoverTranslationPreview||plainTranslationFallback||collectionFormatRecovery?parse(text,phase,envelope):parse(text,phase);
         }catch(error){
+            if(collectionFormatRecovery)assertProviderDidNotTruncate(full,text,true);
             if(['STMB_SLOTH_MALFORMED_JSON','STMB_SLOTH_EMPTY_RESPONSE','STMB_SLOTH_WORKSHOP_INCOMPLETE','STMB_SLOTH_WORKSHOP_EXTRACTION'].includes(error?.code)&&slothOutputLimitSuspected(full,estimate?.output??max))
                 throw Object.assign(new Error('The unusable response reached the requested output limit.',{cause:error}),{code:'STMB_SLOTH_OUTPUT_LIMIT_SUSPECTED'});
             if(workshop&&!atLimit&&!formatRetry&&!onPhase?.retryFormat&&parse===parseStrictJSON&&
@@ -813,7 +814,7 @@ export async function composeWholeSlothCollection(options) {
     const {nexus,memory,messages,profile,settings,characterContext='',initial=false,
         partialSource=false,signal=null,verifyOrigin=()=>{},reviewSummaries=false,reviewProfile=profile,
         onRequestMetric=null,onPhase=null,oneTimeRequest='',splitContinuation=false,revisitedOpen=[],claimFormatRetry=()=>true}=options;
-
+    if(reviewSummaries&&reviewProfile===null)throw new Error('Missing summary review profile.');
     const ids=messages.map(m=>m.id);
     const recent=Object.values(memory?.entries||{}).filter(isSlothRecallScene)
         .sort((a,b)=>sceneNumberFromTitle(a.comment)-sceneNumberFromTitle(b.comment))
